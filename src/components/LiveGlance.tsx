@@ -22,8 +22,10 @@ export function glanceTiles(f: LiveFuel | null | undefined, lap: number | null):
   let consigne: Tile;
   if (e && e.box_lap != null) {
     const soon = e.laps_to_box != null && e.laps_to_box <= 1;
-    // Même niveau que la radio ; « à confirmer » tant que la position du box n'est pas apprise (0.61).
-    const mfd = e.fill != null ? `${u === "energy" ? "MFD" : "mets"} ${setting(u, e.fill)}${e.fill_provisional ? ", à confirmer" : ""}` : "prépare le MFD";
+    // Même niveau que la radio ; « à confirmer » jusqu'à l'entrée des stands, « corrigé » si l'entrée a
+    // changé le chiffre dit avant (0.61.1).
+    const tag = e.fill_provisional ? ", à confirmer" : e.fill_corrected_from != null ? ", corrigé" : "";
+    const mfd = e.fill != null ? `${u === "energy" ? "MFD" : "mets"} ${setting(u, e.fill)}${tag}` : "prépare le MFD";
     consigne = { label: "Ingénieur", value: soon ? "Box ce tour" : `Box fin T${e.box_lap}`, sub: e.laps_to_box != null && !soon ? `dans ${e.laps_to_box} tours` : mfd, tone: soon ? "accent" : "neutral" };
   } else if (e) {
     const lift = e.verdict === "lift";

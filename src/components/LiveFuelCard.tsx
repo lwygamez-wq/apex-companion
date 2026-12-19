@@ -42,7 +42,8 @@ function EngineerBlock({ e, u }: { e: EngineerCall; u: FuelUnit }) {
           )}
         </div>
       )}
-      {e.fill != null && e.fill_provisional && <div className="lf-verdict muted" title="Position du box pas encore apprise sur ce circuit (2 courses avec arrêt concordantes).">Provisoire : chiffre définitif à l'entrée des stands.</div>}
+      {e.fill != null && e.fill_provisional && <div className="lf-verdict muted" title="Les tours restants peuvent encore changer d'un tour d'ici l'entrée des stands.">Provisoire : chiffre définitif à l'entrée des stands.</div>}
+      {e.fill != null && !e.fill_provisional && e.fill_corrected_from != null && <div className="lf-verdict warn">Correction : {setting(u, e.fill_corrected_from)} annoncés avant l'entrée, règle {setting(u, e.fill)}.</div>}
       {e.game_laps_for_fill != null && e.laps_after_stop != null && (
         <div className={`lf-verdict ${e.game_laps_for_fill + 0.5 < e.laps_after_stop ? "warn" : ""}`}>
           Le jeu compte {n1(e.game_laps_for_fill)} tours avec ce niveau, il en faut {e.laps_after_stop}.
