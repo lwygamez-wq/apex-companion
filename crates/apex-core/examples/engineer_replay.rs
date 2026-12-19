@@ -31,6 +31,16 @@ fn main() {
         for c in &rep.line_calls {
             println!("  T{:>2} restants annoncés {:>2} réels {:>2} ({:+}) exact est {:.2} vrai {:.2} conso {:.2} plein {:?} après arrêt {:?}", c.lap, c.laps_left, c.laps_left_true, c.laps_left as i32 - c.laps_left_true as i32, c.exact_est.unwrap_or(f32::NAN), c.exact_true, c.per_lap, c.fill.map(|f| (f * 10.0).round() / 10.0), c.laps_after_stop);
         }
+        match &rep.flag.excluded {
+            Some(e) => println!("  DRAPEAU non jugé : {e}"),
+            None => {
+                let f = rep.flag.finish.unwrap();
+                println!("  DRAPEAU arrivée prouvée à {:.1} s (tour {}), chrono à zéro {:.1} s, leader à {:.1} s : exacts {} sous {} sur {} muets {}", f.et, f.total_laps, f.chrono_zero_et, f.leader_flag_et, rep.flag.exact, rep.flag.under, rep.flag.over, rep.flag.silent);
+                for c in &rep.flag.calls {
+                    println!("    {} avant l'arrivée (tour {}, chrono {:+.1} s) : annoncé {:?}, réel {}, écart {:?} {}", c.before_finish, c.total_laps, c.chrono_left_s, c.announced, c.actual, c.error, c.said.as_deref().unwrap_or(""));
+                }
+            }
+        }
         for (l, s) in &rep.said {
             println!("  [T{l}] {s}");
         }

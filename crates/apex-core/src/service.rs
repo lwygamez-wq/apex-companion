@@ -2075,6 +2075,14 @@ impl AppService {
                     if let Some(r) = &rec {
                         let corners: Vec<(String, f32, f32)> = windows.iter().map(|(n, e, _, x)| (n.clone(), *e, *x)).collect();
                         d.wear_events = crate::analysis::debrief::wear_events(r, &metas, &corners);
+                        // Tours annoncés à l'approche du drapeau : ingénieur rejoué sur l'enregistrement (sans temps
+                        // d'arrêt : sans effet sur les tours restants une fois le dernier arrêt fait).
+                        let top = crate::analysis::strategy::is_top_class(SimId::Lmu, r.header.car_class.as_deref());
+                        d.flag = Some(if r.laps.iter().any(|e| e.time_remain_s.is_some()) {
+                            crate::engineer_replay::replay(r, crate::race_engineer::EngineerPlan::default(), None).flag
+                        } else {
+                            crate::analysis::flag::review(&r.laps, &[], top, r.ticks.last().map(|k| k.et).unwrap_or(0.0))
+                        });
                     }
                     d
                 })

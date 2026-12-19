@@ -1455,6 +1455,15 @@
     "energy_per_lap": 4.055,
     "fill_needed": 38.519,
     "fill_set": 38.0,
+    "flag": {
+      "calls": [],
+      "exact": 0,
+      "excluded": "fin de chrono non enregistrée (course enregistrée avant Apex 0.38, ou course au nombre de tours)",
+      "finish": null,
+      "over": 0,
+      "silent": 0,
+      "under": 0
+    },
     "losses": [
       {
         "detail": "Sur un tour normal, le leader te reprend 2,0 s (médiane de 27 tours, hors arrêts et tours ratés), soit 58,7 s sur 29 tours de course.",
@@ -1604,6 +1613,11 @@
   },
   "engineer_replay": null,
   "fastest": 32,
+  "flag": {
+    "calls": [],
+    "excluded": "fin de chrono non enregistrée (course enregistrée avant Apex 0.38, ou course au nombre de tours)",
+    "finish_et": null
+  },
   "lap_2": true,
   "laps": [
     {

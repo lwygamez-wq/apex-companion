@@ -1401,6 +1401,15 @@
     "energy_per_lap": null,
     "fill_needed": null,
     "fill_set": null,
+    "flag": {
+      "calls": [],
+      "exact": 0,
+      "excluded": "fin de chrono non enregistrée (course enregistrée avant Apex 0.38, ou course au nombre de tours)",
+      "finish": null,
+      "over": 0,
+      "silent": 0,
+      "under": 0
+    },
     "losses": [
       {
         "detail": "1 arrêt : tour de rentrée et tour de sortie comparés à deux tours à ta médiane. Voie des stands 65,7 s, dont 29,7 s à l'arrêt.",
@@ -1551,6 +1560,11 @@
   },
   "engineer_replay": null,
   "fastest": 43,
+  "flag": {
+    "calls": [],
+    "excluded": "fin de chrono non enregistrée (course enregistrée avant Apex 0.38, ou course au nombre de tours)",
+    "finish_et": null
+  },
   "lap_2": true,
   "laps": [
     {

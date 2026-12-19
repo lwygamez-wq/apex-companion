@@ -806,6 +806,11 @@ th { background: transparent; border-bottom: 1px solid var(--line); }
 .rd-loss.overfill .rd-bar i, .rd-loss.pace .rd-bar i, .rd-loss.class_pace .rd-bar i { background: var(--accent); }
 .rd-loss p { margin: 0; font-size: var(--fs-xs); color: var(--muted); }
 .rd-energy { margin: 12px 0 0; font-size: var(--fs-sm); }
+.rd-flag-wrap { overflow-x: auto; margin-top: 8px; }
+.rd-flag { width: 100%; font-size: var(--fs-sm); }
+.rd-flag th { font-weight: 600; color: var(--muted); }
+.rd-flag th:not(.num) { text-align: left; }
+.rd-flag td:first-child { white-space: nowrap; }
 .rd-missing { margin: 8px 0 0; font-size: var(--fs-xs); }
 .rd-class-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; }
 .rd-class-grid div { display: flex; flex-direction: column; gap: 2px; background: var(--panel-2); border-radius: var(--r-card); padding: 8px 12px; }

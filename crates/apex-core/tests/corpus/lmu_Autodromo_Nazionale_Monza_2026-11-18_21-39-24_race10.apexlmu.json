@@ -862,6 +862,15 @@
     "energy_per_lap": 4.325,
     "fill_needed": 58.389,
     "fill_set": 63.0,
+    "flag": {
+      "calls": [],
+      "exact": 0,
+      "excluded": "l'enregistrement s'arrête avant un passage prouvé après le drapeau (fin tronquée ou abandon)",
+      "finish": null,
+      "over": 0,
+      "silent": 0,
+      "under": 0
+    },
     "losses": [
       {
         "detail": "1 arrêt : tour de rentrée et tour de sortie comparés à deux tours à ta médiane. Voie des stands 53,0 s, dont 25,6 s à l'arrêt.",
@@ -1094,6 +1103,11 @@
     ]
   },
   "fastest": 10,
+  "flag": {
+    "calls": [],
+    "excluded": "l'enregistrement s'arrête avant un passage prouvé après le drapeau (fin tronquée ou abandon)",
+    "finish_et": null
+  },
   "lap_2": true,
   "laps": [
     {

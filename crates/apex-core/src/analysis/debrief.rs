@@ -180,6 +180,10 @@ pub struct RaceDebrief {
     /// Usure anormale d'un pneu sur un tour, avec l'endroit et ce qui a été mesuré sur ce tour.
     #[serde(default)]
     pub wear_events: Vec<WearEvent>,
+    /// Fin de course (0.60) : arrivée prouvée par l'enregistrement et tours annoncés par l'ingénieur aux
+    /// 5 derniers passages, rejoués ; ou la raison pour laquelle rien n'est jugé.
+    #[serde(default)]
+    pub flag: Option<crate::analysis::flag::FlagReview>,
 }
 
 /// Usure d'un pneu sur un tour au moins 3 fois sa médiane de course (et plus d'un point de %).

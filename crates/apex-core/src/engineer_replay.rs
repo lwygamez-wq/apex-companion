@@ -70,6 +70,8 @@ pub struct ReplayReport {
     /// Consignes « box » ou « changement de plan » données après le dernier arrêt effectué (doit rester vide).
     pub after_last_stop: Vec<(i32, String)>,
     pub missing: Vec<String>,
+    /// Fin de course : arrivée prouvée et tours annoncés aux 5 derniers passages (`analysis::flag`).
+    pub flag: crate::analysis::flag::FlagReview,
 }
 
 /// En-tête de séance façon iRacing, comme celui du direct (`lmu::live_yaml`).
@@ -151,6 +153,8 @@ pub fn replay(r: &Recording, plan: EngineerPlan, pit_loss_s: Option<f32>) -> Rep
     let mut entry_fill: Vec<(usize, f32, f32, f32)> = vec![]; // (tick, fill, laps_exact, per_lap)
     let mut was_pit = false;
     let mut prev_pct = 0.0f64;
+    // Ce que l'ingénieur annonçait à chacun de tes passages (tours restants, ou rien), et ce qu'il disait.
+    let mut at_line: Vec<(f64, Option<u32>, Option<String>)> = vec![];
     for (i, k) in t.iter().enumerate() {
         let ld = dist[i].rem_euclid(len);
         let ev = ev_at(k.et);
@@ -204,6 +208,11 @@ pub fn replay(r: &Recording, plan: EngineerPlan, pit_loss_s: Option<f32>) -> Rep
         }
         // Passé la fin du chrono, l'ingénieur ne recalcule plus (`race_laps_left` vaut `None`) : sa dernière
         // consigne n'est plus d'actualité, elle n'est pas relevée (sinon des « +1 / +2 » fantômes en fin de course).
+        if crossed {
+            let laps = coach_laps_exact(&coach).and_then(|_| coach.fuel_snapshot()).and_then(|f| f.engineer).map(|c| c.laps_left);
+            let said = rep.said.iter().rev().find(|(l, _)| *l == k.lap).map(|(_, m)| m.clone());
+            at_line.push((k.et, laps, said));
+        }
         if crossed && coach_laps_exact(&coach).is_some() {
             if let Some(c) = coach.fuel_snapshot().and_then(|f| f.engineer) {
                 let left_true = crossings.iter().filter(|(j, _)| *j > i).count() as u32;
@@ -212,6 +221,7 @@ pub fn replay(r: &Recording, plan: EngineerPlan, pit_loss_s: Option<f32>) -> Rep
         }
     }
     rep.laps = crossings.len() as i32;
+    rep.flag = crate::analysis::flag::review(&r.laps, &at_line, top, t.last().map(|k| k.et).unwrap_or(0.0));
     let fin = t[finish_i.saturating_sub(1)..].iter().chain(t[crossings.iter().rev().nth(1).map(|c| c.0).unwrap_or(0)..finish_i].iter()).filter(|k| !k.pit).map(&level).fold(f32::MAX, f32::min);
     rep.finish_level = if fin == f32::MAX { 0.0 } else { fin };
 

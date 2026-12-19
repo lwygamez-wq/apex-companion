@@ -328,6 +328,9 @@ pub struct LiveCoach {
     pit_loss_s: Option<f64>,
     /// Retard sur le leader (tours, secondes) : maintenant, et à chacun des derniers passages de ligne.
     gap_now: (f64, f64),
+    /// Fin du chrono (temps de séance), relevée tant qu'il reste du temps : le jeu donne 0 ensuite.
+    chrono_zero_et: Option<f64>,
+    now_et: f64,
     gaps: VecDeque<(f64, f64)>,
 }
 
@@ -408,11 +411,23 @@ pub fn race_voice(mut m: CoachMessage) -> Option<CoachMessage> {
 /// le tour en cours à cet instant. Le leader a `d` secondes d'avance à ton rythme `lt` et te reprend
 /// `gain` secondes par tour. Leader toi-même (`d` = 0) : la règle « tour en cours + tours entamés ».
 pub fn timed_laps_left(rem: f64, lt: f64, t: f64, d: f64, gain: f64) -> f64 {
+    laps_to_flag(rem, lt, t, d, gain).unwrap_or(rem)
+}
+
+/// Comme `timed_laps_left`, chrono fini compris (`t` < 0 : la fin du chrono est passée depuis `−t` s).
+/// Le drapeau est le premier passage du leader à partir de la fin du chrono, éventuellement déjà passé :
+/// tu finis alors à ton prochain passage. `None` : le drapeau est tombé avant ton dernier passage, tu as
+/// déjà fini (0.60 : avant, plus aucun chiffre une fois le chrono à zéro, au tour où il compte le plus).
+pub fn laps_to_flag(rem: f64, lt: f64, t: f64, d: f64, gain: f64) -> Option<f64> {
     let lt_l = (lt - gain).max(lt * 0.9);
     let c1 = rem * lt;
     let l1 = if d <= 0.0 { c1 } else { (c1 - d).rem_euclid(lt_l) };
-    let flag = if l1 >= t { l1 } else { l1 + ((t - l1) / lt_l).ceil() * lt_l };
-    rem + ((flag - c1) / lt).ceil().max(0.0)
+    // Premier passage du leader (aux instants l1 + k·lt_l) à partir de la fin du chrono.
+    let flag = l1 + ((t - l1) / lt_l).ceil() * lt_l;
+    if flag <= c1 - lt + 1e-6 {
+        return None;
+    }
+    Some(rem + ((flag - c1) / lt).ceil().max(0.0))
 }
 
 impl LiveCoach {
@@ -438,7 +453,7 @@ impl LiveCoach {
         // Catégorie lue dans la séance elle-même : valable même sans historique sur ce circuit.
         let top_class = crate::analysis::strategy::is_top_class(meta.sim, builder.session_info().profile.car.class.as_deref());
         (
-            Self { builder, meta, reference, self_reference, history: VecDeque::new(), last_focus: None, last_session_num: -1.0, user_names, offs: Default::default(), callout: None, callout_done: false, last_dist: 0.0, best_lap: None, last_delta: None, last_advice: None, last_cue: None, plan_text, plan_apexes, beeps: None, beep_stage: 0, fuel_now: 0.0, fuel_laps: VecDeque::new(), tank_l, time_remain: -1.0, laps_remain: -1.0, lap_pct: 0.0, brake_pts: (None, vec![]), ve_now: 0.0, mfd_energy: None, mfd_laps: None, on_pit_road: false, ve_laps: VecDeque::new(), race_use: vec![], tl_steps: 0.0, tl_per_penalty: 0.0, engineer: crate::race_engineer::Engineer::new(Default::default()), pending: None, lap_times: VecDeque::new(), pairs: VecDeque::new(), hint_per: None, hint_ratio: None, options_radio: None, options_said: false, top_class, pit_loss_s: None, gap_now: (0.0, 0.0), gaps: VecDeque::new() },
+            Self { builder, meta, reference, self_reference, history: VecDeque::new(), last_focus: None, last_session_num: -1.0, user_names, offs: Default::default(), callout: None, callout_done: false, last_dist: 0.0, best_lap: None, last_delta: None, last_advice: None, last_cue: None, plan_text, plan_apexes, beeps: None, beep_stage: 0, fuel_now: 0.0, fuel_laps: VecDeque::new(), tank_l, time_remain: -1.0, laps_remain: -1.0, lap_pct: 0.0, brake_pts: (None, vec![]), ve_now: 0.0, mfd_energy: None, mfd_laps: None, on_pit_road: false, ve_laps: VecDeque::new(), race_use: vec![], tl_steps: 0.0, tl_per_penalty: 0.0, engineer: crate::race_engineer::Engineer::new(Default::default()), pending: None, lap_times: VecDeque::new(), pairs: VecDeque::new(), hint_per: None, hint_ratio: None, options_radio: None, options_said: false, top_class, pit_loss_s: None, gap_now: (0.0, 0.0), gaps: VecDeque::new(), chrono_zero_et: None, now_et: 0.0 },
             CoachMessage { kind: CoachMessageKind::Info, lap: 0, text, focus: None, focus_loss_s: None, lap_delta_s: None, lap_time_s: None },
         )
     }
@@ -502,6 +517,7 @@ impl LiveCoach {
             self.lap_times.clear();
             self.gaps.clear();
             self.race_use.clear();
+            self.chrono_zero_et = None;
         }
         // Annonce du virage du focus, une fois par tour, quand la voiture passe le point de déclenchement.
         let dist = row[1];
@@ -563,6 +579,10 @@ impl LiveCoach {
         self.tl_per_penalty = row[24];
         self.time_remain = row[20];
         self.laps_remain = row[21];
+        self.now_et = row[0];
+        if self.time_remain > 0.0 {
+            self.chrono_zero_et = Some(row[0] + self.time_remain);
+        }
         self.lap_pct = row[2].clamp(0.0, 1.0);
         self.gap_now = (row[25], row[26]);
         // Entrée des stands en course : niveau à régler sur la distance exacte qui reste.
@@ -665,20 +685,26 @@ impl LiveCoach {
         let rem = 1.0 - self.lap_pct;
         if self.laps_remain > 0.0 && self.laps_remain < 30_000.0 {
             Some(self.laps_remain + rem)
-        } else if self.time_remain > 0.0 {
+        } else if self.time_remain > 0.0 || (self.time_remain == 0.0 && self.chrono_zero_et.is_some()) {
             let mut t: Vec<f64> = self.lap_times.iter().copied().collect();
             t.sort_by(|a, b| a.total_cmp(b));
             let lt = t.get(t.len() / 2).copied().or(self.best_lap.map(|b| b * 1.01)).filter(|l| *l > 1.0)?;
             // Arrêts encore prévus : leur temps ne fait pas de tours.
             let pits = self.engineer.stops_left().unwrap_or(0) as f64 * self.pit_loss_s.unwrap_or(0.0);
-            let t = self.time_remain - pits;
+            // Chrono fini : temps (négatif) depuis sa fin, pour savoir si le leader a déjà pris le drapeau.
+            let left = if self.time_remain > 0.0 { self.time_remain } else { self.chrono_zero_et.map_or(0.0, |z| z - self.now_et) };
+            let t = left - pits;
             if !self.top_class {
                 // Hors catégorie la plus rapide : le leader est dans une autre catégorie, un tour de plus possible.
+                // Son écart n'est pas connu : après la fin du chrono, on ne compte plus (comme avant la 0.60).
+                if self.time_remain <= 0.0 {
+                    return None;
+                }
                 return Some(rem + ((t - rem * lt) / lt).ceil().max(0.0) + 1.0);
             }
             // Le drapeau tombe quand le leader passe la ligne après la fin du chrono ; on finit le tour en
             // cours à ce moment-là. Le leader a `d` secondes d'avance (à ton rythme) et tourne en `lt_l`.
-            Some(timed_laps_left(rem, lt, t, self.leader_gap(lt), self.leader_gain(lt)))
+            laps_to_flag(rem, lt, t, self.leader_gap(lt), self.leader_gain(lt))
         } else {
             None
         }
@@ -1349,6 +1375,22 @@ mod tests {
         assert!(coach.top_class);
         let (lmp2, _) = LiveCoach::new(&live_yaml(&frame(0.0, 0.0, 0.0, 0.0, 10)).unwrap(), None, vec![], None);
         assert!(!lmp2.top_class);
+        // Hors catégorie la plus rapide, chrono fini (0.60) : l'écart au leader général n'est pas connu,
+        // l'ingénieur ne compte plus (rien plutôt qu'un « 1 tour » répété jusqu'à l'arrivée).
+        let mut lmp2 = lmp2;
+        let race = lmp2.builder.session_info().session_types.iter().find(|(_, l)| SessionKind::from_label(l) == SessionKind::Race).map(|(n, _)| *n as f64);
+        if let Some(n) = race {
+            lmp2.last_session_num = n;
+            lmp2.lap_times.extend([100.0, 100.0, 100.0]);
+            lmp2.time_remain = 50.0;
+            assert_eq!(lmp2.race_laps_left(), Some(2.0));
+            lmp2.time_remain = 0.0;
+            lmp2.chrono_zero_et = Some(1000.0);
+            lmp2.now_et = 1010.0;
+            assert_eq!(lmp2.race_laps_left(), None);
+        } else {
+            panic!("séance de course absente du jeu d'essai");
+        }
     }
 
     #[test]
@@ -1368,6 +1410,32 @@ mod tests {
         // Leader 35 s devant : il passe à 5 s puis toutes les 38 s, drapeau à 879 s ; tu finis à 880 s,
         // 22 tours comme sans leader. Le leader ne peut que rajouter un tour, jamais en retirer.
         assert_eq!(timed_laps_left(1.0, 40.0, 850.0, 35.0, 2.0), 22.0);
+    }
+
+    /// Chrono fini (0.60). Tours de 100 s, leader 20 s devant, au même rythme ; tu viens de passer la ligne.
+    #[test]
+    fn laps_left_after_the_chrono_ended() {
+        // Fin du chrono 55 s avant ton passage, leader passé 20 s avant toi, donc 35 s après la fin :
+        // il a pris le drapeau avant ton passage, tu as fini.
+        assert_eq!(laps_to_flag(1.0, 100.0, -55.0, 20.0, 0.0), None);
+        // Fin du chrono 1 s avant ton passage, leader passé 19 s avant la fin : il repart et prend le
+        // drapeau 81 s plus tard ; toi, encore ce tour (1).
+        assert_eq!(laps_to_flag(1.0, 100.0, -1.0, 20.0, 0.0), Some(1.0));
+        // Leader 1 s APRÈS la fin (fin à −21 s, leader passé à −20 s) : drapeau avant ton passage, tu as fini.
+        assert_eq!(laps_to_flag(1.0, 100.0, -21.0, 20.0, 0.0), None);
+        // Leader 1 s AVANT la fin (fin à −19 s) : il repart, drapeau dans 80 s, toi encore un tour.
+        assert_eq!(laps_to_flag(1.0, 100.0, -19.0, 20.0, 0.0), Some(1.0));
+        // Au milieu de ton dernier tour (rem 0,4) : fin il y a 30 s, leader passé il y a 10 s → tu finis au
+        // prochain passage, 0,4 tour.
+        assert_eq!(laps_to_flag(0.4, 100.0, -30.0, 30.0, 0.0), Some(0.4));
+        // Leader toi-même : fin du chrono après ton dernier passage → tu finis au prochain.
+        assert_eq!(laps_to_flag(0.9, 100.0, -5.0, 0.0, 0.0), Some(0.9));
+        // … avant ton dernier passage → tu as fini.
+        assert_eq!(laps_to_flag(0.9, 100.0, -20.0, 0.0, 0.0), None);
+        // Chrono non fini : identique à `timed_laps_left`.
+        for &(rem, t, d) in &[(1.0, 870.0, 8.0), (0.4, 120.0, 0.0), (0.7, 5.0, 30.0)] {
+            assert_eq!(laps_to_flag(rem, 40.0, t, d, 2.0), Some(timed_laps_left(rem, 40.0, t, d, 2.0)));
+        }
     }
 
     #[test]
