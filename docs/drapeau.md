@@ -80,3 +80,19 @@ Tests 0.60.1 :
 - Sans le correctif, le test du tour de décélération échoue : le jugement du plein change.
 
 Instantanés : seulement des renommages (`announced` → `computed`, `said` → `replayed_line`) et le nouveau champ `finish_proven` (vrai pour Monza 20:10, faux pour 21:39). Aucun chiffre n'a changé.
+
+## Second contre-audit et 0.60.2 (19 déc. 2026)
+
+Le directeur produit accepte la contestation sur le chrono. Il signale deux défauts du banc de plein, que j'ai reproduits sur la vraie course de Monza 20:10 **avant** correction (test `real_corpus::fuel_verdict_stops_at_the_flag_and_at_the_next_refuel`).
+
+- **A. Le niveau à l'arrivée lisait les échantillons après le drapeau.** Le minimum de `finish_level` allait jusqu'à la fin du fichier.
+  - Reproduction : 60 s de roulage hors stands ajoutées après le drapeau, en consommant 1 %. Le niveau à l'arrivée passe de 2,79 % à 1,79 %, et la marge en suivant l'ingénieur de 0,64 à 0,40 tour.
+  - Le verdict ne s'inverse pas ici, mais il suffit d'un peu plus de consommation pour passer sous 0,3. Mon test de tour de décélération de la 0.60.1 ne le voyait pas : il recopiait des niveaux plus hauts que celui de l'arrivée.
+  - Correctif : niveau mesuré sur le dernier tour, drapeau compris, rien après. Les arrêts après le drapeau (retour au garage) ne comptent plus.
+- **B. Avec deux ravitaillements, le premier arrêt était jugé jusqu'à l'arrivée.** Le second plein était ignoré.
+  - Reproduction : second plein fabriqué au tour 30 (+10 %). Le premier arrêt est alors jugé à 3,50 tours de marge au lieu de 0,64, un faux verdict que la règle 0,3–0,8 aurait rejeté.
+  - Correctif : chaque relais est mesuré jusqu'au ravitaillement suivant, sinon jusqu'à l'arrivée. L'ingénieur vise l'arrivée : seul un arrêt sans autre plein ensuite est jugé (`evaluable`). Les autres sont mesurés sur leur relais, mais marqués non évaluables, et la règle de plein les ignore.
+
+Effet sur le corpus : aucun chiffre ne change. Sur les deux courses rejouées (Monza 20:10 et 21:39), avec trois temps d'arrêt, j'ai comparé l'ancien et le nouveau code à 6 décimales : niveau à l'arrivée, consommation, besoin et marges sont identiques. Le corpus ne contient qu'un arrêt par course rejouée, et chaque enregistrement s'arrête au drapeau. Les 11 autres séances ne passent pas par ce calcul. Instantanés : seulement le nouveau champ `evaluable` (vrai sur les deux arrêts).
+
+Limite : un arrêt suivi d'un autre plein n'est pas encore jugé, parce que la cible de l'ingénieur pour un relais intermédiaire n'est pas vérifiée. C'est à traiter avec P2 (0.61), sur une course réelle à deux arrêts.

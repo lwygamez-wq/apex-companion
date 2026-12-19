@@ -56,6 +56,8 @@ pub struct StopReview {
     pub err_distance: Option<f32>,
     pub err_consumption: Option<f32>,
     pub err_rounding: Option<f32>,
+    /// Arrêt jugeable : relais suivant couru jusqu'à l'arrivée prouvée sans autre ravitaillement (0.60.2).
+    pub evaluable: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Default)]
@@ -243,16 +245,33 @@ pub fn replay(r: &Recording, plan: EngineerPlan, pit_loss_s: Option<f32>) -> Rep
     }
     rep.laps = crossings.len() as i32;
     rep.flag = crate::analysis::flag::review(&r.laps, &at_line, top, last_et);
-    let fin = t[finish_i.saturating_sub(1)..].iter().chain(t[crossings.iter().rev().nth(1).map(|c| c.0).unwrap_or(0)..finish_i].iter()).filter(|k| !k.pit).map(&level).fold(f32::MAX, f32::min);
+    // Niveau à l'arrivée : plus bas niveau hors stands du dernier tour, drapeau compris, rien après
+    // (0.60.2 : le roulage après le drapeau consommait encore et faussait la marge).
+    let low = |a: usize, b: usize| t[a..=b.min(t.len() - 1)].iter().filter(|k| !k.pit).map(&level).fold(f32::MAX, f32::min);
+    let fin = low(crossings.iter().rev().nth(1).map(|c| c.0).unwrap_or(0), finish_i);
     rep.finish_level = if fin == f32::MAX { 0.0 } else { fin };
+    // Arrêts de la course seulement (un retour au garage après le drapeau n'en est pas un).
+    stops.retain(|s| s.entry < finish_i);
 
     if let Some(last) = stops.last() {
         let lap = t[last.exit].lap;
         rep.after_last_stop = rep.said.iter().filter(|(l, m)| *l >= lap && (m.contains("Box") || m.contains("Changement de plan"))).cloned().collect();
     }
-    for s in &stops {
-        let used_after = level(&t[s.exit]) - rep.finish_level;
-        let laps_true = laps_after(s.entry);
+    for (n, s) in stops.iter().enumerate() {
+        // Relais jugé jusqu'au ravitaillement suivant, sinon jusqu'à l'arrivée (0.60.2). L'ingénieur vise
+        // l'arrivée : seul un arrêt sans autre plein ensuite est jugeable ; les autres sont mesurés sur leur
+        // relais mais marqués non évaluables.
+        let next = stops.get(n + 1).map(|x| x.entry);
+        let evaluable = next.is_none();
+        let (end, end_level) = match next {
+            Some(e) => {
+                let lv = low(e.saturating_sub(1), e);
+                (e, if lv == f32::MAX { level(&t[e]) } else { lv })
+            }
+            None => (finish_i, rep.finish_level),
+        };
+        let used_after = level(&t[s.exit]) - end_level;
+        let laps_true = ((dist[end] - dist[s.entry]) / len).max(0.0) as f32;
         let per_true = if laps_true > 0.1 { used_after / laps_true } else { 0.0 };
         let needed = laps_true * per_true + 0.5 * per_true;
         let entry = entry_fill.iter().find(|e| e.0 >= s.entry && e.0 <= s.exit);
@@ -277,6 +296,7 @@ pub fn replay(r: &Recording, plan: EngineerPlan, pit_loss_s: Option<f32>) -> Rep
             err_distance: laps_est.zip(per_est).map(|(x, p)| (x - laps_true) * p),
             err_consumption: per_est.map(|p| laps_true * (p - per_true) + 0.5 * (p - per_true)),
             err_rounding: announced.map(|a| up(a) - a),
+            evaluable,
         });
     }
     rep
