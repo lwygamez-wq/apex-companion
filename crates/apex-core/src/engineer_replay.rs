@@ -58,6 +58,21 @@ pub struct StopReview {
     pub err_rounding: Option<f32>,
     /// Arrêt jugeable : relais suivant couru jusqu'à l'arrivée prouvée sans autre ravitaillement (0.60.2).
     pub evaluable: bool,
+    /// Box de cet arrêt (position immobile au ravitaillement, côté de la ligne), mesuré dans la course.
+    pub box_seen: Option<crate::analysis::pit_box::BoxPos>,
+    /// Ce que l'ingénieur savait du box avant la course : position apprise, courses antérieures admises.
+    pub box_learned: Option<crate::analysis::pit_box::BoxPos>,
+    pub box_prior_sessions: usize,
+    pub box_reason: Option<String>,
+    /// Niveau à l'écran juste avant l'entrée des stands (arrondi MFD), et s'il était provisoire. Avec
+    /// `announced` (entrée), il mesure la stabilité de la consigne ; `spare_laps_if_announced`, sa suffisance.
+    pub before_entry: Option<f32>,
+    pub before_provisional: bool,
+    /// Écart entrée − avant entrée (non arrondi) : part due à la distance, part due à la consommation.
+    pub change_distance: Option<f32>,
+    pub change_consumption: Option<f32>,
+    /// L'écran a changé de niveau dans la voie avant le ravitaillement (ligne comptée deux fois).
+    pub lane_changed: bool,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Default)]
@@ -78,6 +93,17 @@ pub struct ReplayReport {
     /// prouvée, mesurées jusqu'au dernier passage enregistré, donc non évaluables pour juger un plein.
     pub finish_proven: bool,
 }
+
+impl ReplayReport {
+    /// Arrêts dont le plein peut être jugé : arrivée prouvée et relais suivant sans autre ravitaillement.
+    /// Seul point d'entrée pour juger un plein (banc, `real_corpus`), pour ne pas oublier l'une des deux conditions.
+    pub fn judged_stops(&self) -> impl Iterator<Item = &StopReview> {
+        self.stops.iter().filter(move |s| self.finish_proven && s.evaluable)
+    }
+}
+
+/// Écran juste avant l'entrée des stands : niveau, provisoire, tours après l'arrêt, consommation retenue.
+type ScreenCall = (f32, bool, Option<f32>, Option<f32>);
 
 /// En-tête de séance façon iRacing, comme celui du direct (`lmu::live_yaml`).
 fn yaml(r: &Recording) -> String {
@@ -101,7 +127,13 @@ fn yaml(r: &Recording) -> String {
 }
 
 /// Rejoue la course. `pit_loss_s` : temps perdu par arrêt connu avant la course (historique du circuit).
+/// Sans courses antérieures : position du box inconnue, consigne de ligne provisoire.
 pub fn replay(r: &Recording, plan: EngineerPlan, pit_loss_s: Option<f32>) -> ReplayReport {
+    replay_with_box(r, plan, pit_loss_s, &crate::analysis::pit_box::BoxKnowledge::default())
+}
+
+/// Rejoue la course avec ce que l'ingénieur savait du box (`pit_box::learn` sur les courses antérieures).
+pub fn replay_with_box(r: &Recording, plan: EngineerPlan, pit_loss_s: Option<f32>, pit_box: &crate::analysis::pit_box::BoxKnowledge) -> ReplayReport {
     let mut rep = ReplayReport::default();
     let t = &r.ticks;
     if t.len() < 100 || r.header.track_length_m <= 100.0 {
@@ -123,6 +155,7 @@ pub fn replay(r: &Recording, plan: EngineerPlan, pit_loss_s: Option<f32>) -> Rep
     coach.set_engineer(plan, None, None);
     let top = crate::analysis::strategy::is_top_class(crate::model::SimId::Lmu, r.header.car_class.as_deref());
     coach.set_race_context(top, pit_loss_s);
+    coach.set_pit_box(pit_box);
 
     // Passages de ligne réels (distance déroulée) : vérité des tours restants.
     let mut crossings: Vec<(usize, i32)> = vec![];
@@ -174,6 +207,12 @@ pub fn replay(r: &Recording, plan: EngineerPlan, pit_loss_s: Option<f32>) -> Rep
     // sous-estimations fictives à Monza 20:10). L'écart au leader, lui, n'est jamais lu dans le futur.
     let ev_at = |et: f64| r.laps.iter().rev().find(|e| e.et <= et).or(r.laps.first());
     let mut entry_fill: Vec<(usize, f32, f32, f32)> = vec![]; // (tick, fill, laps_exact, per_lap)
+    // Écran juste avant chaque entrée : (tick d'entrée, niveau, provisoire, tours, conso).
+    let mut before: Vec<(usize, Option<ScreenCall>)> = vec![];
+    let mut screen: Option<(f32, bool, Option<f32>, Option<f32>)> = None;
+    // Niveaux affichés dans la voie après l'entrée, avant le ravitaillement : (tick d'entrée, niveaux).
+    let mut lane: Vec<(usize, Vec<f32>)> = vec![];
+    let mut lane_open: Option<(usize, f32)> = None;
     let mut was_pit = false;
     let mut prev_pct = 0.0f64;
     // Ce que l'ingénieur annonçait à chacun de tes passages (tours restants, ou rien), et ce qu'il disait.
@@ -210,7 +249,22 @@ pub fn replay(r: &Recording, plan: EngineerPlan, pit_loss_s: Option<f32>) -> Rep
         row[26] = tb;
         let entering = k.pit && !was_pit;
         was_pit = k.pit;
+        if entering {
+            before.push((i, screen));
+            lane_open = Some((i, level(k)));
+            lane.push((i, vec![]));
+        }
         let msg = coach.push(row);
+        let call = coach.fuel_snapshot().and_then(|f| f.engineer);
+        screen = call.as_ref().and_then(|c| c.fill.map(|f| (f, c.fill_provisional, c.fill_laps, c.fill_per)));
+        match lane_open {
+            Some((_, lv)) if k.pit && level(k) <= lv + 2.0 => {
+                if let (Some(f), Some(l)) = (screen.map(|x| x.0), lane.last_mut()) {
+                    l.1.push(f);
+                }
+            }
+            _ => lane_open = None,
+        }
         // Passage de ligne vu par le coach (distance qui repart de zéro), pas par le compteur de tours,
         // qui change un échantillon plus tôt.
         let crossed = prev_pct > 0.9 && row[2] < 0.1;
@@ -280,6 +334,15 @@ pub fn replay(r: &Recording, plan: EngineerPlan, pit_loss_s: Option<f32>) -> Rep
         let up = |v: f32| (v - 0.05).ceil();
         let spare = |set: f32| if per_true > 0.0 { (set - used_after) / per_true } else { 0.0 };
         let (laps_est, per_est) = entry.map(|e| (Some(e.2), Some(e.3))).unwrap_or((None, None));
+        let bf = before.iter().find(|b| b.0 == s.entry).and_then(|b| b.1);
+        // Écart entrée − avant : distance (tours après l'arrêt) puis consommation, dans cet ordre.
+        let (change_distance, change_consumption) = match (bf, laps_est, per_est) {
+            (Some((_, _, Some(lb), Some(pb))), Some(le), Some(pe)) => (Some((le - lb) * pe), Some((lb + plan.margin_laps.max(0.0)) * (pe - pb))),
+            _ => (None, None),
+        };
+        let lane_fills = lane.iter().find(|l| l.0 == s.entry).map(|l| l.1.clone()).unwrap_or_default();
+        let lane_changed = entry.is_some_and(|e| lane_fills.iter().any(|f| (f - e.1).abs() > 1e-3));
+        let box_seen = crate::analysis::pit_box::visit_box(t, &dist, len, s.entry, s.exit, &level);
         rep.stops.push(StopReview {
             lap: t[s.entry].lap,
             set: level(&t[s.exit]),
@@ -297,6 +360,15 @@ pub fn replay(r: &Recording, plan: EngineerPlan, pit_loss_s: Option<f32>) -> Rep
             err_consumption: per_est.map(|p| laps_true * (p - per_true) + 0.5 * (p - per_true)),
             err_rounding: announced.map(|a| up(a) - a),
             evaluable,
+            box_seen,
+            box_learned: pit_box.learned,
+            box_prior_sessions: pit_box.sessions,
+            box_reason: pit_box.reason.clone(),
+            before_entry: bf.map(|b| up(b.0)),
+            before_provisional: bf.is_some_and(|b| b.1),
+            change_distance,
+            change_consumption,
+            lane_changed,
         });
     }
     rep

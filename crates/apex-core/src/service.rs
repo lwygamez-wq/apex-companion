@@ -411,6 +411,8 @@ pub struct EngineerHint {
     pub pit_loss_s: Option<f32>,
     /// Plan de course comparé, phrase radio (vide si les options ne se départagent pas faute de mesure).
     pub options_radio: Option<String>,
+    /// Position du box apprise sur tes courses LMU antérieures ici (0.61).
+    pub pit_box: crate::analysis::pit_box::BoxKnowledge,
 }
 
 /// Valeurs saisies à la main dans le calculateur (remplacent la mesure).
@@ -626,6 +628,8 @@ pub struct AppService {
     guarded: Mutex<std::collections::HashSet<String>>,
     /// Arrêts mesurés par séance de course (lus une fois dans l'enregistrement `.apexlmu`).
     stop_cache: Mutex<std::collections::HashMap<i64, Vec<crate::analysis::race_options::StopSample>>>,
+    /// Ravitaillements relus dans les `.apexlmu` d'origine, par séance (position du box, 0.61).
+    box_cache: Mutex<std::collections::HashMap<i64, Vec<crate::analysis::pit_box::BoxObservation>>>,
 }
 
 const SETTINGS_KEY: &str = "app_settings";
@@ -788,6 +792,7 @@ impl AppService {
             voice: db.parent().map(|d| crate::voice_cmd::VoiceRecognizer::new(d.join("voix"))),
             guarded: Mutex::new(Default::default()),
             stop_cache: Mutex::new(Default::default()),
+            box_cache: Mutex::new(Default::default()),
         })
     }
 
@@ -808,6 +813,7 @@ impl AppService {
             voice: None,
             guarded: Mutex::new(Default::default()),
             stop_cache: Mutex::new(Default::default()),
+            box_cache: Mutex::new(Default::default()),
         })
     }
 
@@ -2687,10 +2693,58 @@ if per.is_some() {
         Ok(out)
     }
 
+    /// Position du box sur ce circuit, apprise sur tes courses LMU antérieures (`analysis::pit_box`) :
+    /// ravitaillements relus dans les enregistrements d'origine, une course comptée une fois, aucune
+    /// course postérieure à `meta` (rejeu d'une ancienne course).
+    pub fn pit_box_knowledge(&self, meta: &SessionMeta) -> crate::analysis::pit_box::BoxKnowledge {
+        use crate::analysis::pit_box::{learn, observe, BoxKnowledge};
+        if meta.sim != SimId::Lmu {
+            return BoxKnowledge::default();
+        }
+        let db = self.db();
+        let Ok(list) = db.list_sessions(&SessionFilter { sim: Some(meta.sim), track: Some(meta.track.clone()), ..Default::default() }) else {
+            return BoxKnowledge::default();
+        };
+        let mut obs = vec![];
+        for s in list.into_iter().filter(|s| s.kind == SessionKind::Race && s.external_driver.is_none() && s.track_config == meta.track_config && (meta.started_at_unix <= 0 || s.started_at_unix < meta.started_at_unix)) {
+            let cached = self.box_cache.lock().ok().and_then(|c| c.get(&s.id).cloned());
+            let v = match cached {
+                Some(v) => v,
+                None => {
+                    let v = db
+                        .session_meta(s.id)
+                        .ok()
+                        .and_then(|m| m.source_path)
+                        .filter(|p| p.to_ascii_lowercase().ends_with(".apexlmu"))
+                        .and_then(|p| std::fs::read(p).ok())
+                        .and_then(|b| crate::ingest::lmu::decode(&b).ok())
+                        .map(|r| observe(&r))
+                        .unwrap_or_default();
+                    if let Ok(mut c) = self.box_cache.lock() {
+                        c.insert(s.id, v.clone());
+                    }
+                    v
+                }
+            };
+            // Le circuit est celui de la base (déjà filtré) ; la longueur du tour reste comparée.
+            obs.extend(v.into_iter().map(|mut o| {
+                o.track = meta.track.clone();
+                o
+            }));
+        }
+        let len = meta.track_length_m.filter(|l| *l > 100.0).or(obs.first().map(|o| o.track_len_m)).unwrap_or(0.0);
+        learn(&obs, &meta.track, len, meta.started_at_unix)
+    }
+
     pub fn engineer_hint(&self, meta: &SessionMeta) -> EngineerHint {
+        let pit_box = self.pit_box_knowledge(meta);
+        EngineerHint { pit_box, ..self.engineer_hint_base(meta) }
+    }
+
+    fn engineer_hint_base(&self, meta: &SessionMeta) -> EngineerHint {
         let plan = self.engineer_plan(meta);
         match self.race_strategy(meta.sim, &meta.track, meta.track_config.as_deref(), &meta.car, meta.setup, None, plan.margin_laps, 0.0, &StrategyOverrides::default()) {
-            Ok(v) => EngineerHint { plan, per_lap: v.per_lap_measured, unit: Some(v.unit), fuel_ratio: v.fuel_ratio_suggested, top_class: v.top_class, pit_loss_s: v.pit_loss_s, options_radio: v.options.map(|o| o.radio).filter(|r| !r.is_empty()) },
+            Ok(v) => EngineerHint { plan, per_lap: v.per_lap_measured, unit: Some(v.unit), fuel_ratio: v.fuel_ratio_suggested, top_class: v.top_class, pit_loss_s: v.pit_loss_s, options_radio: v.options.map(|o| o.radio).filter(|r| !r.is_empty()), ..Default::default() },
             // Pas encore de mesure avec cette voiture ici : le temps d'arrêt du circuit (ou des autres circuits)
             // reste connu. Sans lui, le chrono restant compte un tour de trop (rejeu Monza 18 nov. : +4,3 %).
             Err(_) => {

@@ -104,6 +104,8 @@ pub struct RaceState {
     /// Course au temps sans temps d'arrêt connu (ni sur ce circuit, ni ailleurs) : le chrono restant ne
     /// retire pas le temps passé au stand, ce qui compte un tour de trop (rejeu Monza 18 nov. : +4,3 %).
     pub pit_time_unknown: bool,
+    /// Position dans le tour en cours (0 = ligne) : distance de l'entrée des stands au box.
+    pub lap_pct: f32,
 }
 
 /// Dernière consigne calculée (écran « Au volant », commande « stratégie »).
@@ -135,6 +137,13 @@ pub struct EngineerCall {
     pub game_laps_for_fill: Option<f32>,
     /// Tours à couvrir après le prochain arrêt.
     pub laps_after_stop: Option<u32>,
+    /// Base du niveau à régler : tours de course après l'arrêt (fraction comprise) et consommation
+    /// retenue (0.61). Dernier arrêt : mêmes règles qu'à l'entrée des stands.
+    pub fill_laps: Option<f32>,
+    pub fill_per: Option<f32>,
+    /// Niveau provisoire : position du box par rapport à la ligne pas encore apprise (deux courses
+    /// antérieures concordantes) ; le chiffre définitif est donné à l'entrée des stands.
+    pub fill_provisional: bool,
 }
 
 #[derive(Debug, Default)]
@@ -158,6 +167,10 @@ pub struct Engineer {
     pit_entry_done: bool,
     /// Niveau dit au dernier « box » (arrondi) : redit s'il change quand le pilote reste en piste.
     said_fill: Option<f32>,
+    /// Position du box apprise sur tes courses précédentes ici (`analysis::pit_box`), et pourquoi elle
+    /// ne l'est pas.
+    box_pos: Option<crate::analysis::pit_box::BoxPos>,
+    box_reason: Option<String>,
 }
 
 /// Le MFD du jeu face au niveau conseillé : bon, trop haut ou trop bas (le cas qui fait tomber en panne).
@@ -207,9 +220,37 @@ impl Engineer {
         }
     }
 
-    /// Nouvelle séance : on repart de zéro (le plan choisi reste).
+    /// Nouvelle séance : on repart de zéro (le plan choisi reste, la position du box aussi).
     pub fn reset(&mut self) {
+        let (b, why) = (self.box_pos, self.box_reason.clone());
         *self = Self::new(self.plan);
+        self.box_pos = b;
+        self.box_reason = why;
+    }
+
+    /// Position du box apprise sur les courses précédentes (`analysis::pit_box::learn`).
+    pub fn set_box(&mut self, k: &crate::analysis::pit_box::BoxKnowledge) {
+        self.box_pos = k.learned;
+        self.box_reason = k.reason.clone();
+    }
+
+    pub fn box_pos(&self) -> Option<crate::analysis::pit_box::BoxPos> {
+        self.box_pos
+    }
+
+    /// Ravitaillement vu dans cette course : un box différent de celui appris (changement de box)
+    /// rend la consigne de ligne provisoire pour la suite de la course.
+    pub fn box_seen(&mut self, b: crate::analysis::pit_box::BoxPos) {
+        if self.box_pos.is_some_and(|p| !p.concordant(&b)) {
+            self.box_pos = None;
+            self.box_reason = Some("box différent de tes courses précédentes ici".into());
+        }
+    }
+
+    /// Sortie de la voie des stands. Sans ravitaillement (simple traversée, pénalité), l'arrêt prévu
+    /// reste à faire : sa consigne d'entrée sera redonnée à la prochaine entrée.
+    pub fn on_pit_exit(&mut self) {
+        self.pit_entry_done = false;
     }
 
     pub fn last(&self) -> Option<&EngineerCall> {
@@ -263,6 +304,9 @@ impl Engineer {
             return None;
         }
         self.pit_entry_done = true;
+        // Distance de course depuis le box, pas depuis l'entrée de la voie, si sa position est apprise :
+        // même base que la consigne de ligne (0.61).
+        let x = x - self.box_pos.map(|b| b.to_box(s.lap_pct)).unwrap_or(0.0);
         let per = s.per_lap_fill.filter(|p| *p > 0.0).unwrap_or(s.per_lap).max(s.per_lap);
         let reserve = self.plan.margin_laps.max(0.0) * per;
         // Relais restants équilibrés, comme `pit_fill`, mais sur la distance exacte.
@@ -276,10 +320,12 @@ impl Engineer {
             _ => None,
         };
         let need = (x / r as f32 - 0.05).ceil().max(0.0) as u32;
+        // Même chiffre que celui annoncé au « box » : on le dit, le pilote n'a rien à changer.
+        let same = if self.said_fill == Some(up(fill)) { ", comme annoncé" } else { "" };
         let set = match (u, fill_fuel_l, ratio) {
-            (Unit::Energy, Some(l), Some(rt)) => format!("Dans la voie : règle l'énergie à {:.0} %, ratio {}, soit {:.0} litres.", up(fill), format!("{rt:.2}").replace('.', ","), l.round()),
-            (Unit::Energy, _, _) => format!("Dans la voie : règle l'énergie à {:.0} %.", up(fill)),
-            (Unit::Litres, _, _) => format!("Dans la voie : mets {:.0} litres.", up(fill)),
+            (Unit::Energy, Some(l), Some(rt)) => format!("Dans la voie : règle l'énergie à {:.0} %{same}, ratio {}, soit {:.0} litres.", up(fill), format!("{rt:.2}").replace('.', ","), l.round()),
+            (Unit::Energy, _, _) => format!("Dans la voie : règle l'énergie à {:.0} %{same}.", up(fill)),
+            (Unit::Litres, _, _) => format!("Dans la voie : mets {:.0} litres{same}.", up(fill)),
         };
         let mfd = mfd_energy.map(|m| mfd_say(fill, m)).unwrap_or_default();
         let game = match game_laps_for_fill {
@@ -291,6 +337,9 @@ impl Engineer {
             c.fill = Some(fill);
             c.fill_fuel_l = fill_fuel_l;
             c.laps_after_stop = Some(need);
+            c.fill_laps = Some(x / r as f32);
+            c.fill_per = Some(per);
+            c.fill_provisional = false;
             c.mfd_energy = mfd_energy;
             c.game_laps_for_fill = game_laps_for_fill;
             c.laps_to_box = Some(1);
@@ -382,9 +431,23 @@ impl Engineer {
             self.committed_box = laps_to_box.filter(|d| *d <= 2).map(|d| s.lap + d as i32);
         }
         let box_lap = laps_to_box.map(|b| s.lap + b as i32);
-        // Niveau à régler : de quoi faire le relais suivant (relais restants équilibrés) à ta consommation
-        // + 2 %, plus la marge. Avec de la marge dans le plan, on remplit moins : arrêt plus court.
-        let fill = laps_to_box.map(|b| pit_fill(n.saturating_sub(b), r, s.per_lap, reserve, s.cap));
+        // Niveau à régler : de quoi faire le relais suivant (relais restants équilibrés) à ta consommation,
+        // plus la marge. Avec de la marge dans le plan, on remplit moins : arrêt plus court.
+        // Dernier arrêt (0.61) : mêmes règles qu'à l'entrée des stands, pour que le chiffre ne change pas
+        // à l'entrée à données égales : consommation du plein (la plus haute de la moyenne récente et de la
+        // médiane de course) et tours après le box, fraction comprise si sa position est apprise.
+        let per_fill = s.per_lap_fill.filter(|p| *p > 0.0).unwrap_or(s.per_lap).max(s.per_lap);
+        let (fill, fill_laps, fill_per) = match laps_to_box {
+            Some(b) if r == 1 => {
+                let whole = n.saturating_sub(b) as f32;
+                let laps = self.box_pos.map(|p| p.laps_after(whole)).unwrap_or(whole);
+                let res = self.plan.margin_laps.max(0.0) * per_fill;
+                (Some((laps * per_fill + res).min(s.cap)), Some(laps), Some(per_fill))
+            }
+            Some(b) => (Some(pit_fill(n.saturating_sub(b), r, s.per_lap, reserve, s.cap)), Some(n.saturating_sub(b) as f32 / r as f32), Some(s.per_lap)),
+            None => (None, None, None),
+        };
+        let fill_provisional = fill.is_some() && (r != 1 || self.box_pos.is_none());
         let fill_fuel_l = fill.zip(s.fuel_ratio).filter(|_| u == Unit::Energy).map(|(f, r)| f * r);
         let fuel_limits = u == Unit::Energy && matches!((s.fuel_laps, s.energy_laps), (Some(f), Some(e)) if f + 0.3 < e);
         let finish_spare = (r == 0).then(|| (s.level - reserve) / s.per_lap - n as f32);
@@ -395,7 +458,7 @@ impl Engineer {
             (Some(f), Some(m), Some(l)) if m >= 5.0 && l > 0.0 => Some(l * up(f) / m),
             _ => None,
         };
-        let call = EngineerCall {
+        let mut call = EngineerCall {
             mode: self.plan.mode,
             stops_left: r,
             stint: self.stops_done + 1,
@@ -414,7 +477,27 @@ impl Engineer {
             mfd_energy,
             game_laps_for_fill,
             laps_after_stop,
+            fill_laps,
+            fill_per,
+            fill_provisional,
         };
+        // Ligne franchie dans la voie avant le ravitaillement (box après la ligne, Monza) : l'arrêt a lieu
+        // maintenant, pas à la fin du tour qui commence. La consigne de l'entrée des stands reste celle de
+        // l'écran (la ligne n'est comptée qu'une fois ; avant 0.61, l'écran passait à un tour de moins).
+        if s.in_pits && self.pit_entry_done {
+            if let Some(p) = &self.last {
+                call.box_lap = p.box_lap;
+                call.laps_to_box = p.laps_to_box;
+                call.fill = p.fill;
+                call.fill_fuel_l = p.fill_fuel_l;
+                call.laps_after_stop = p.laps_after_stop;
+                call.game_laps_for_fill = p.game_laps_for_fill;
+                call.fill_laps = p.fill_laps;
+                call.fill_per = p.fill_per;
+                call.fill_provisional = p.fill_provisional;
+            }
+        }
+        let (fill, fill_fuel_l, laps_after_stop, game_laps_for_fill) = (call.fill, call.fill_fuel_l, call.laps_after_stop, call.game_laps_for_fill);
         let tgt = per(u, tg.per_lap);
         let avg = per(u, s.per_lap);
         let verdict_txt = |v: Verdict| match v {
@@ -477,7 +560,9 @@ impl Engineer {
                     (Some(g), Some(need)) if g + 0.5 < need as f32 => format!(" Attention, le jeu ne compte que {} avec ce niveau, il en faut {need}.", plural((g + 1e-3).floor() as u32, "tour")),
                     _ => String::new(),
                 };
-                parts.push(format!("Box, box, ce tour.{set}{mfd}{game}"));
+                // Position du box pas apprise : le chiffre peut bouger d'un point à l'entrée des stands.
+                let fin = if call.fill_provisional && fill.is_some() { " Chiffre définitif à l'entrée des stands." } else { "" };
+                parts.push(format!("Box, box, ce tour.{set}{mfd}{game}{fin}"));
                 self.box_calls = 2;
                 self.said_fill = fill.map(up);
             }
@@ -551,7 +636,7 @@ mod tests {
     use super::*;
 
     fn state(level: f32, per_lap: f32, laps_left: u32, lap: i32) -> RaceState {
-        RaceState { unit: Unit::Energy, level, cap: 100.0, per_lap, laps_left, lap, fuel_ratio: Some(0.86), fuel_laps: None, energy_laps: None, mfd_energy: None, mfd_laps: None, in_pits: false, laps_exact: None, per_lap_fill: None, pit_time_unknown: false }
+        RaceState { unit: Unit::Energy, level, cap: 100.0, per_lap, laps_left, lap, fuel_ratio: Some(0.86), fuel_laps: None, energy_laps: None, mfd_energy: None, mfd_laps: None, in_pits: false, laps_exact: None, per_lap_fill: None, pit_time_unknown: false, lap_pct: 0.0 }
     }
 
     /// Chiffres relevés sur la course de Monza du 18 nov. (Cadillac, 60 min) : ligne d'arrivée dans la voie
@@ -578,6 +663,132 @@ mod tests {
         e.on_lap(&st);
         let low = RaceState { mfd_energy: Some(54.0), ..pit };
         assert!(e.on_pit_entry(&low).unwrap().ends_with("Ton MFD est à 54 %, il manque 4 : monte à 58, sinon panne avant l'arrivée."));
+    }
+
+    use crate::analysis::pit_box::{BoxKnowledge, BoxPos};
+
+    /// Données SYNTHÉTIQUES figées (0.61) : 37 tours à 4,3 % par tour, un arrêt. Renvoie le niveau de
+    /// l'écran juste avant l'entrée des stands, celui de l'entrée, et les messages dits.
+    fn last_stop(e: &mut Engineer, entry_pct: f32, per_at_entry: f32) -> (f32, f32, Vec<String>) {
+        let mut said = vec![];
+        for lap in 1..37 {
+            let n = (37 - lap) as u32;
+            let st = RaceState { laps_exact: Some(n as f32), ..state(100.0 - 4.3 * lap as f32, 4.3, n, lap) };
+            if let Some(m) = e.on_lap(&st) {
+                said.push(m);
+            }
+            if e.last().and_then(|c| c.laps_to_box) == Some(1) {
+                let before = e.last().unwrap().fill.unwrap();
+                let pit = RaceState { in_pits: true, laps_exact: Some(n as f32 - entry_pct), lap_pct: entry_pct, per_lap: per_at_entry, level: st.level - entry_pct * 4.3, ..st };
+                said.push(e.on_pit_entry(&pit).unwrap());
+                return (before, e.last().unwrap().fill.unwrap(), said);
+            }
+        }
+        panic!("aucun arrêt : {said:?}");
+    }
+
+    fn learned(pos: f32, after_line: bool) -> BoxKnowledge {
+        BoxKnowledge { learned: Some(BoxPos { pos, after_line }), sessions: 2, reason: None }
+    }
+
+    /// Recette P2 : à rythme, consommation et durée d'arrêt figés, une fois la position du box apprise,
+    /// le niveau à régler est le même avant l'entrée des stands et à l'entrée, des deux côtés de la ligne.
+    #[test]
+    fn same_setting_before_and_at_pit_entry_once_the_box_is_learned() {
+        for (k, entry) in [(learned(0.008, true), 0.97), (learned(0.96, false), 0.90)] {
+            let mut e = Engineer::new(EngineerPlan { mode: EngineerMode::Attack, margin_laps: 0.5 });
+            e.set_box(&k);
+            let (before, at, said) = last_stop(&mut e, entry, 4.3);
+            assert!((before - at).abs() < 1e-3, "{k:?} : {before} avant, {at} à l'entrée");
+            assert_eq!(up(before), up(at));
+            let boxed = said.iter().find(|m| m.contains("Box, box")).unwrap();
+            assert!(!boxed.contains("définitif"), "{boxed}");
+            assert!(said.last().unwrap().contains(", comme annoncé"), "{said:?}");
+            assert!(!e.last().unwrap().fill_provisional);
+        }
+    }
+
+    /// Position inconnue (première course ici) : le calcul reste celui d'avant, marqué provisoire, et la
+    /// radio dit que le chiffre définitif vient à l'entrée. Le rythme qui change avant l'entrée est
+    /// toujours corrigé à l'entrée.
+    #[test]
+    fn unknown_box_stays_provisional_and_a_real_change_is_still_corrected() {
+        let mut e = Engineer::new(EngineerPlan { mode: EngineerMode::Attack, margin_laps: 0.5 });
+        let (before, at, said) = last_stop(&mut e, 0.97, 4.3);
+        assert!(said.iter().any(|m| m.contains("Box, box") && m.ends_with("Chiffre définitif à l'entrée des stands.")), "{said:?}");
+        // Sans position : 0,03 tour de la ligne en plus à l'entrée, moins de 1 point d'écart.
+        assert!(at > before && at - before < 1.0, "{before} → {at}");
+        // Changement de rythme entre la ligne et l'entrée : le chiffre change à l'entrée.
+        let mut e = Engineer::new(EngineerPlan { mode: EngineerMode::Attack, margin_laps: 0.5 });
+        e.set_box(&learned(0.008, true));
+        let (before, at, said) = last_stop(&mut e, 0.97, 4.6);
+        assert!(up(at) > up(before), "{before} → {at}");
+        assert!(!said.last().unwrap().contains("comme annoncé"));
+    }
+
+    /// Dernier arrêt : la consigne de ligne prend la même consommation que l'entrée des stands (la plus
+    /// haute de la moyenne récente et de la médiane de course, 0.43). Rejeu Monza 18 nov. 20:10 avant
+    /// 0.61 : 62,6 % à la ligne (4,32 %/tour), 64 % à l'entrée (médiane 4,36 %/tour).
+    #[test]
+    fn last_stop_line_setting_uses_the_fill_consumption() {
+        let mut e = Engineer::new(EngineerPlan { mode: EngineerMode::Attack, margin_laps: 0.5 });
+        e.on_lap(&RaceState { per_lap_fill: Some(4.36), ..state(9.0, 4.32, 15, 21) });
+        let c = e.last().unwrap();
+        assert_eq!((c.stops_left, c.laps_to_box, c.fill_per), (1, Some(1), Some(4.36)));
+        assert!((c.fill.unwrap() - (14.0 * 4.36 + 0.5 * 4.36)).abs() < 1e-3, "{:?}", c.fill);
+        assert_eq!(up(c.fill.unwrap()), 64.0);
+    }
+
+    /// Box de cette course différent de celui appris (autre garage) : la suite de la course redevient
+    /// provisoire ; un box concordant ne change rien.
+    #[test]
+    fn a_box_change_in_the_race_makes_the_line_setting_provisional() {
+        let mut e = Engineer::new(EngineerPlan::default());
+        e.set_box(&learned(0.008, true));
+        e.box_seen(BoxPos { pos: 0.012, after_line: true });
+        assert!(e.box_pos().is_some());
+        e.box_seen(BoxPos { pos: 0.96, after_line: false });
+        assert_eq!(e.box_pos(), None);
+        e.reset();
+        assert_eq!(e.box_pos(), None, "le box redevient connu seulement par l'apprentissage");
+    }
+
+    /// Ligne franchie dans la voie avant le ravitaillement (box après la ligne) : la ligne n'est comptée
+    /// qu'une fois. Avant 0.61, l'écran passait à un tour de moins (rejeu Monza 18 nov. 20:10 : 64 % à
+    /// l'entrée, puis 58,6 % affichés dans la voie).
+    #[test]
+    fn the_line_crossed_in_the_pit_lane_is_counted_once() {
+        let mut e = Engineer::new(EngineerPlan { mode: EngineerMode::Attack, margin_laps: 0.5 });
+        let (_, at, _) = last_stop(&mut e, 0.97, 4.3);
+        let lap = e.last().unwrap().box_lap.unwrap();
+        // Passage de ligne dans la voie : un tour de moins à couvrir, toujours pas ravitaillé.
+        let n = (37 - lap) as u32;
+        let lane = RaceState { in_pits: true, laps_exact: Some(n as f32), ..state(100.0 - 4.3 * lap as f32, 4.3, n, lap) };
+        let m = e.on_lap(&lane);
+        assert!(m.as_deref().is_none_or(|m| !m.contains("Box") && !m.contains("règle")), "{m:?}");
+        let c = e.last().unwrap();
+        assert_eq!((c.fill, c.laps_after_stop), (Some(at), Some(n)));
+    }
+
+    /// Simple traversée de la voie (pénalité, pas de plein) : l'arrêt prévu reste à faire, sa consigne
+    /// d'entrée sera redonnée ; une entrée en double ne la répète pas.
+    #[test]
+    fn a_drive_through_keeps_the_planned_stop_and_its_entry_call() {
+        let mut e = Engineer::new(EngineerPlan { mode: EngineerMode::Attack, margin_laps: 0.5 });
+        let st = RaceState { laps_exact: Some(15.0), ..state(9.0, 4.29, 15, 21) };
+        e.on_lap(&st);
+        let pit = RaceState { in_pits: true, laps_exact: Some(14.03), lap_pct: 0.97, ..st };
+        assert!(e.on_pit_entry(&pit).is_some());
+        assert_eq!(e.on_pit_entry(&pit), None, "une seule annonce par entrée");
+        e.on_pit_exit();
+        assert_eq!(e.stops_left(), Some(1));
+        assert!(e.on_pit_entry(&pit).is_some(), "consigne redonnée à la vraie entrée");
+        // Ravitaillement fait : plus d'annonce d'entrée pour cet arrêt.
+        e.observe(5.0);
+        e.observe(60.0);
+        e.on_pit_exit();
+        assert_eq!((e.stops_done(), e.stops_left()), (1, Some(0)));
+        assert_eq!(e.on_pit_entry(&pit), None);
     }
 
     /// Données SYNTHÉTIQUES reprenant les chiffres de la course de Monza du 21 nov. (fichier non versé au

@@ -2,7 +2,7 @@
 // chiffres à 48 px, contraste maximal, aucune animation. Données inchangées : relais en cours et
 // consigne de l'ingénieur (status.fuel_live), état de la source live.
 import type { LiveFuel, StatusPayload } from "../lib/types";
-import { amount } from "./FuelCalculator";
+import { amount, setting } from "./FuelCalculator";
 
 const n1 = (v: number) => v.toFixed(1).replace(".", ",");
 
@@ -22,7 +22,9 @@ export function glanceTiles(f: LiveFuel | null | undefined, lap: number | null):
   let consigne: Tile;
   if (e && e.box_lap != null) {
     const soon = e.laps_to_box != null && e.laps_to_box <= 1;
-    consigne = { label: "Ingénieur", value: soon ? "Box ce tour" : `Box fin T${e.box_lap}`, sub: e.laps_to_box != null && !soon ? `dans ${e.laps_to_box} tours` : "prépare le MFD", tone: soon ? "accent" : "neutral" };
+    // Même niveau que la radio ; « à confirmer » tant que la position du box n'est pas apprise (0.61).
+    const mfd = e.fill != null ? `${u === "energy" ? "MFD" : "mets"} ${setting(u, e.fill)}${e.fill_provisional ? ", à confirmer" : ""}` : "prépare le MFD";
+    consigne = { label: "Ingénieur", value: soon ? "Box ce tour" : `Box fin T${e.box_lap}`, sub: e.laps_to_box != null && !soon ? `dans ${e.laps_to_box} tours` : mfd, tone: soon ? "accent" : "neutral" };
   } else if (e) {
     const lift = e.verdict === "lift";
     consigne = { label: "Ingénieur", value: lift ? "Lift and coast" : "Dans la cible", sub: `cible ${amount(u, e.target_per_lap)} par tour`, tone: lift ? "loss" : "gain" };

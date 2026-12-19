@@ -180,13 +180,18 @@ fn snapshot(svc: &AppService, id: i64, file: &Path, rule: &mut Vec<String>) -> V
         .filter(|r| r.laps.iter().any(|e| e.time_remain_s.is_some()))
         .map(|r| {
             let hint = svc.engineer_hint(m);
-            let rep = apex_core::engineer_replay::replay(&r, hint.plan, hint.pit_loss_s);
+            let rep = apex_core::engineer_replay::replay_with_box(&r, hint.plan, hint.pit_loss_s, &hint.pit_box);
+            // Ligne comptée une fois (0.61) : dans la voie, avant le ravitaillement, l'écran garde la consigne
+            // de l'entrée des stands.
+            for s in rep.stops.iter().filter(|s| s.lane_changed) {
+                rule.push(format!("{} arrêt T{} : niveau affiché changé dans la voie avant le ravitaillement", file.display(), s.lap));
+            }
             for (l, m) in &rep.after_last_stop {
                 rule.push(format!("{} T{l} : consigne après le dernier arrêt « {m} »", file.display()));
             }
             // Plein jugé seulement contre une arrivée prouvée (0.60.1) : sinon la distance réelle est celle du
             // dernier passage enregistré (fin tronquée, tour de décélération), non évaluable.
-            for s in rep.stops.iter().filter(|s| rep.finish_proven && s.evaluable) {
+            for s in rep.judged_stops() {
                 match s.spare_laps_if_announced {
                     Some(x) if (0.3..=0.8).contains(&x) => {}
                     x => rule.push(format!("{} arrêt T{} : arrivée {x:?} tour(s) en suivant l'ingénieur ({:?} % annoncés, {:.1} nécessaires), hors 0,3–0,8", file.display(), s.lap, s.announced, s.needed)),
@@ -194,7 +199,8 @@ fn snapshot(svc: &AppService, id: i64, file: &Path, rule: &mut Vec<String>) -> V
             }
             json!({
                 "pit_loss": hint.pit_loss_s,
-                "stops": rep.stops.iter().map(|s| json!({ "lap": s.lap, "set": s.set, "announced": s.announced, "needed": s.needed, "laps_est": s.laps_est, "laps_true": s.laps_true, "per_est": s.per_lap_est, "per_true": s.per_lap_true, "spare_if_announced": s.spare_laps_if_announced, "spare_actual": s.spare_laps_actual, "evaluable": s.evaluable })).collect::<Vec<_>>(),
+                "stops": rep.stops.iter().map(|s| json!({ "lap": s.lap, "set": s.set, "announced": s.announced, "needed": s.needed, "laps_est": s.laps_est, "laps_true": s.laps_true, "per_est": s.per_lap_est, "per_true": s.per_lap_true, "spare_if_announced": s.spare_laps_if_announced, "spare_actual": s.spare_laps_actual, "evaluable": s.evaluable, "box_seen": s.box_seen, "before_entry": s.before_entry, "before_provisional": s.before_provisional, "change_distance": s.change_distance, "change_consumption": s.change_consumption })).collect::<Vec<_>>(),
+                "pit_box": hint.pit_box,
                 "line_exact_errors": rep.line_calls.iter().filter_map(|c| c.exact_est.map(|e| e - c.exact_true)).collect::<Vec<_>>(),
                 "said": rep.said,
                 "finish_proven": rep.finish_proven,
@@ -588,4 +594,25 @@ fn fuel_verdict_stops_at_the_flag_and_at_the_next_refuel() {
     assert!(!b.stops[0].evaluable, "un arrêt suivi d'un autre plein est jugé jusqu'à l'arrivée");
     assert!(b.stops[1].evaluable);
     assert!(full.stops[0].evaluable);
+    // Une seule porte pour juger un plein (contre-audit 0.60.2) : arrivée prouvée et relais sans autre plein.
+    assert_eq!(full.judged_stops().count(), 1);
+    assert_eq!(b.judged_stops().map(|s| s.lap).collect::<Vec<_>>(), vec![b.stops[1].lap]);
+
+    // (C) Relais intermédiaire : seul le volume du plein suivant change (+25 % au lieu de +10 %) ; distance,
+    // énergie consommée et consommation du premier relais restent identiques.
+    let mut more = r.clone();
+    for (i, k) in more.ticks.iter_mut().enumerate().skip(t30) {
+        if i < t30 + 200 {
+            k.pit = true;
+        }
+        if i >= t30 + 100 {
+            k.energy += 25.0;
+            k.fuel += 17.5;
+        }
+    }
+    let c = apex_core::engineer_replay::replay(&more, plan, loss);
+    assert_eq!(c.stops.len(), 2);
+    let (x, y) = (&b.stops[0], &c.stops[0]);
+    assert_eq!((x.laps_true, x.used_after, x.per_lap_true, x.needed), (y.laps_true, y.used_after, y.per_lap_true, y.needed), "le volume du plein suivant change le relais intermédiaire");
+    assert!(!y.evaluable);
 }

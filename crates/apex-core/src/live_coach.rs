@@ -259,6 +259,9 @@ fn cue_for(stats: &[&CornerStat]) -> Cue {
     }
 }
 
+/// Visite de la voie en cours : tour d'entrée, arrêts faits à l'entrée, (part du tour, tour) à l'arrêt.
+type BoxVisit = (i32, u32, Vec<(f32, i32)>);
+
 /// Coach d'une session en direct (un circuit, une voiture).
 pub struct LiveCoach {
     builder: LiveLapBuilder,
@@ -305,6 +308,8 @@ pub struct LiveCoach {
     mfd_laps: Option<f32>,
     /// Dans la voie des stands (canal `OnPitRoad`).
     on_pit_road: bool,
+    /// Visite de la voie en cours : tour à l'entrée, arrêts faits à l'entrée, (position, tour) immobile.
+    box_visit: Option<BoxVisit>,
     ve_laps: VecDeque<f64>,
     /// Consommations de tous les tours de course de la séance (énergie, ou litres), pour le plein.
     race_use: Vec<f64>,
@@ -453,7 +458,7 @@ impl LiveCoach {
         // Catégorie lue dans la séance elle-même : valable même sans historique sur ce circuit.
         let top_class = crate::analysis::strategy::is_top_class(meta.sim, builder.session_info().profile.car.class.as_deref());
         (
-            Self { builder, meta, reference, self_reference, history: VecDeque::new(), last_focus: None, last_session_num: -1.0, user_names, offs: Default::default(), callout: None, callout_done: false, last_dist: 0.0, best_lap: None, last_delta: None, last_advice: None, last_cue: None, plan_text, plan_apexes, beeps: None, beep_stage: 0, fuel_now: 0.0, fuel_laps: VecDeque::new(), tank_l, time_remain: -1.0, laps_remain: -1.0, lap_pct: 0.0, brake_pts: (None, vec![]), ve_now: 0.0, mfd_energy: None, mfd_laps: None, on_pit_road: false, ve_laps: VecDeque::new(), race_use: vec![], tl_steps: 0.0, tl_per_penalty: 0.0, engineer: crate::race_engineer::Engineer::new(Default::default()), pending: None, lap_times: VecDeque::new(), pairs: VecDeque::new(), hint_per: None, hint_ratio: None, options_radio: None, options_said: false, top_class, pit_loss_s: None, gap_now: (0.0, 0.0), gaps: VecDeque::new(), chrono_zero_et: None, now_et: 0.0 },
+            Self { builder, meta, reference, self_reference, history: VecDeque::new(), last_focus: None, last_session_num: -1.0, user_names, offs: Default::default(), callout: None, callout_done: false, last_dist: 0.0, best_lap: None, last_delta: None, last_advice: None, last_cue: None, plan_text, plan_apexes, beeps: None, beep_stage: 0, fuel_now: 0.0, fuel_laps: VecDeque::new(), tank_l, time_remain: -1.0, laps_remain: -1.0, lap_pct: 0.0, brake_pts: (None, vec![]), ve_now: 0.0, mfd_energy: None, mfd_laps: None, on_pit_road: false, box_visit: None, ve_laps: VecDeque::new(), race_use: vec![], tl_steps: 0.0, tl_per_penalty: 0.0, engineer: crate::race_engineer::Engineer::new(Default::default()), pending: None, lap_times: VecDeque::new(), pairs: VecDeque::new(), hint_per: None, hint_ratio: None, options_radio: None, options_said: false, top_class, pit_loss_s: None, gap_now: (0.0, 0.0), gaps: VecDeque::new(), chrono_zero_et: None, now_et: 0.0 },
             CoachMessage { kind: CoachMessageKind::Info, lap: 0, text, focus: None, focus_loss_s: None, lap_delta_s: None, lap_time_s: None },
         )
     }
@@ -479,6 +484,11 @@ impl LiveCoach {
     }
 
     /// Plan de course comparé (`race_options`), annoncé une fois au premier passage de ligne en course.
+    /// Position du box apprise sur tes courses précédentes ici (0.61).
+    pub fn set_pit_box(&mut self, k: &crate::analysis::pit_box::BoxKnowledge) {
+        self.engineer.set_box(k);
+    }
+
     pub fn set_race_plan(&mut self, radio: Option<String>) {
         self.options_radio = radio.filter(|r| !r.is_empty());
     }
@@ -588,7 +598,29 @@ impl LiveCoach {
         // Entrée des stands en course : niveau à régler sur la distance exacte qui reste.
         let pit_now = row[13] > 0.5;
         let entering = pit_now && !self.on_pit_road;
+        let leaving = !pit_now && self.on_pit_road;
         self.on_pit_road = pit_now;
+        // Box de cette course (0.61) : tour à l'entrée de la voie, puis positions de la voiture immobile.
+        if entering {
+            self.box_visit = Some((row[6] as i32, self.engineer.stops_done(), vec![]));
+        }
+        if let Some((_, _, still)) = self.box_visit.as_mut().filter(|_| pit_now && row[3] < 0.5) {
+            still.push((self.lap_pct as f32, row[6] as i32));
+        }
+        if leaving {
+            // Ravitaillement fait pendant cette visite : sa position est comparée à celle apprise.
+            if let Some((lap_in, done, mut still)) = self.box_visit.take() {
+                if self.engineer.stops_done() > done && !still.is_empty() {
+                    still.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    let (pos, lap) = still[still.len() / 2];
+                    let after_line = lap != lap_in;
+                    if after_line == (pos < 0.5) {
+                        self.engineer.box_seen(crate::analysis::pit_box::BoxPos { pos, after_line });
+                    }
+                }
+            }
+            self.engineer.on_pit_exit();
+        }
         if entering && callout.is_none() && self.current_kind() == SessionKind::Race {
             if let Some(st) = self.race_state(row[6] as i32) {
                 if let Some(text) = self.engineer.on_pit_entry(&st) {
@@ -781,6 +813,7 @@ impl LiveCoach {
                 laps_exact: self.race_laps_left().map(|x| x as f32),
                 per_lap_fill: race_median.map(|m| m.max(per)),
                 pit_time_unknown: self.pit_time_unknown(),
+                lap_pct: self.lap_pct as f32,
             })
         } else if self.fuel_now > 0.0 {
             let per = fuel_per.or(hint(Unit::Litres))?;
@@ -800,6 +833,7 @@ impl LiveCoach {
                 laps_exact: self.race_laps_left().map(|x| x as f32),
                 per_lap_fill: race_median.map(|m| m.max(per)),
                 pit_time_unknown: self.pit_time_unknown(),
+                lap_pct: self.lap_pct as f32,
             })
         } else {
             None

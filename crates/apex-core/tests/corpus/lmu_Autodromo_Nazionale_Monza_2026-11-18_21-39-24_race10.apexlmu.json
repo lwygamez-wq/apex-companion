@@ -1061,6 +1061,11 @@
       0.0,
       0.0
     ],
+    "pit_box": {
+      "learned": null,
+      "reason": "1 course antérieure avec arrêt sur ce circuit, il en faut 2",
+      "sessions": 1
+    },
     "pit_loss": 55.975,
     "said": [
       [
@@ -1073,11 +1078,11 @@
       ],
       [
         19,
-        "Box, box, ce tour. Règle l'énergie à 72 %, ratio 0,66, soit 47 litres."
+        "Box, box, ce tour. Règle l'énergie à 72 %, ratio 0,66, soit 47 litres. Chiffre définitif à l'entrée des stands."
       ],
       [
         20,
-        "Toujours en piste : règle l'énergie à 62 % pour 14 tours après l'arrêt."
+        "Toujours en piste : règle l'énergie à 63 % pour 14 tours après l'arrêt."
       ],
       [
         22,
@@ -1091,6 +1096,14 @@
     "stops": [
       {
         "announced": 59.0,
+        "before_entry": 63.0,
+        "before_provisional": true,
+        "box_seen": {
+          "after_line": true,
+          "pos": 0.011
+        },
+        "change_consumption": 0.133,
+        "change_distance": -4.249,
         "evaluable": true,
         "lap": 22,
         "laps_est": 13.015,

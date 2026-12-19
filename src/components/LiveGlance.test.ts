@@ -19,6 +19,11 @@ describe("Au volant, trois tuiles", () => {
     expect(glanceTiles(fuel({ box_lap: 21, laps_to_box: 3 }), 18)[0]).toMatchObject({ value: "Box fin T21", sub: "dans 3 tours", tone: "neutral" });
     expect(glanceTiles(fuel({ box_lap: 21, laps_to_box: 1 }), 20)[0]).toMatchObject({ value: "Box ce tour", tone: "accent" });
   });
+  it("box ce tour : le niveau dit à la radio, « à confirmer » tant que le box n'est pas appris", () => {
+    expect(glanceTiles(fuel({ box_lap: 21, laps_to_box: 1, fill: 63.4, fill_provisional: true }), 20)[0]!.sub).toBe("MFD 64 %, à confirmer");
+    expect(glanceTiles(fuel({ box_lap: 21, laps_to_box: 1, fill: 63.4, fill_provisional: false }), 20)[0]!.sub).toBe("MFD 64 %");
+    expect(glanceTiles(fuel({ box_lap: 21, laps_to_box: 1 }), 20)[0]!.sub).toBe("prépare le MFD");
+  });
   it("lift and coast en jaune (perte), sans ingénieur : de quoi finir ou arrêt nécessaire", () => {
     expect(glanceTiles(fuel({ verdict: "lift" }), 5)[0]!.tone).toBe("loss");
     expect(glanceTiles(fuel(null), 5)[0]).toMatchObject({ value: "Arrêt nécessaire", tone: "danger" });

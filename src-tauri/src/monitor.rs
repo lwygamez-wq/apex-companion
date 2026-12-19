@@ -266,6 +266,11 @@ pub fn spawn(app: AppHandle, svc: Arc<AppService>, status: Arc<Mutex<StatusPaylo
                                     let hint = svc.engineer_hint(&meta);
                                     c.set_engineer(hint.plan, hint.unit.zip(hint.per_lap), hint.fuel_ratio);
                                     c.set_race_context(hint.top_class, hint.pit_loss_s);
+                                    c.set_pit_box(&hint.pit_box);
+                                    match hint.pit_box.learned {
+                                        Some(b) => log::info!("ingénieur : box appris à {:.3} du tour, {} la ligne ({} courses)", b.pos, if b.after_line { "après" } else { "avant" }, hint.pit_box.sessions),
+                                        None => log::info!("ingénieur : box non appris ({}), niveau de ligne provisoire", hint.pit_box.reason.as_deref().unwrap_or("?")),
+                                    }
                                     c.set_race_plan(hint.options_radio);
                                     if let Ok(mut s) = status.lock() {
                                         s.coach_plan = Some(c.plan_text());
