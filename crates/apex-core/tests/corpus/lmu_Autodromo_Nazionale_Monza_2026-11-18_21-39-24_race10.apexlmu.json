@@ -1091,6 +1091,7 @@
     "stops": [
       {
         "announced": 59.0,
+        "evaluable": true,
         "lap": 22,
         "laps_est": 13.015,
         "laps_true": 13.015,

@@ -186,7 +186,7 @@ fn snapshot(svc: &AppService, id: i64, file: &Path, rule: &mut Vec<String>) -> V
             }
             // Plein jugé seulement contre une arrivée prouvée (0.60.1) : sinon la distance réelle est celle du
             // dernier passage enregistré (fin tronquée, tour de décélération), non évaluable.
-            for s in rep.stops.iter().filter(|_| rep.finish_proven) {
+            for s in rep.stops.iter().filter(|s| rep.finish_proven && s.evaluable) {
                 match s.spare_laps_if_announced {
                     Some(x) if (0.3..=0.8).contains(&x) => {}
                     x => rule.push(format!("{} arrêt T{} : arrivée {x:?} tour(s) en suivant l'ingénieur ({:?} % annoncés, {:.1} nécessaires), hors 0,3–0,8", file.display(), s.lap, s.announced, s.needed)),
@@ -194,7 +194,7 @@ fn snapshot(svc: &AppService, id: i64, file: &Path, rule: &mut Vec<String>) -> V
             }
             json!({
                 "pit_loss": hint.pit_loss_s,
-                "stops": rep.stops.iter().map(|s| json!({ "lap": s.lap, "set": s.set, "announced": s.announced, "needed": s.needed, "laps_est": s.laps_est, "laps_true": s.laps_true, "per_est": s.per_lap_est, "per_true": s.per_lap_true, "spare_if_announced": s.spare_laps_if_announced, "spare_actual": s.spare_laps_actual })).collect::<Vec<_>>(),
+                "stops": rep.stops.iter().map(|s| json!({ "lap": s.lap, "set": s.set, "announced": s.announced, "needed": s.needed, "laps_est": s.laps_est, "laps_true": s.laps_true, "per_est": s.per_lap_est, "per_true": s.per_lap_true, "spare_if_announced": s.spare_laps_if_announced, "spare_actual": s.spare_laps_actual, "evaluable": s.evaluable })).collect::<Vec<_>>(),
                 "line_exact_errors": rep.line_calls.iter().filter_map(|c| c.exact_est.map(|e| e - c.exact_true)).collect::<Vec<_>>(),
                 "said": rep.said,
                 "finish_proven": rep.finish_proven,
@@ -532,4 +532,60 @@ fn replay_ignores_what_follows_the_flag_and_never_reads_ahead() {
     assert_eq!(calc(&e.line_calls), calc(&full.line_calls[..n]), "un calcul avant le tour 20 dépend de la suite de la course");
     let said_before: Vec<_> = full.said.iter().filter(|(l, _)| *l < 20).cloned().collect();
     assert_eq!(e.said.iter().filter(|(l, _)| *l < 20).cloned().collect::<Vec<_>>(), said_before);
+}
+
+/// Contre-audit 0.60.2 (Monza 20:10 réelle) : (A) un roulage après le drapeau qui consomme encore ne
+/// change ni le niveau à l'arrivée ni le jugement du plein ; (B) un second ravitaillement n'est jamais
+/// compté dans le relais du premier : un arrêt suivi d'un autre plein n'est pas jugé à l'arrivée.
+#[test]
+fn fuel_verdict_stops_at_the_flag_and_at_the_next_refuel() {
+    let Some(dir) = std::env::var_os("APEX_CORPUS_DIR") else {
+        eprintln!("APEX_CORPUS_DIR non défini : test ignoré");
+        return;
+    };
+    let src = Path::new(&dir).join("lmu_Autodromo_Nazionale_Monza_2026-11-18_20-10-36_race10.apexlmu.gz");
+    if !src.exists() {
+        eprintln!("course de Monza 20:10 absente du corpus : test ignoré");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let r = apex_core::ingest::lmu::decode(&std::fs::read(unpack(&src, tmp.path())).unwrap()).unwrap();
+    let plan = apex_core::race_engineer::EngineerPlan::default();
+    let loss = Some(55.554565f32);
+    let full = apex_core::engineer_replay::replay(&r, plan, loss);
+    assert_eq!(full.stops.len(), 1);
+
+    // (A) 60 s de roulage hors stands après le dernier échantillon, en consommant jusqu'à 1 % sous le niveau
+    // de l'arrivée (même course, même drapeau).
+    let mut after = r.clone();
+    let last = *r.ticks.last().unwrap();
+    for i in 1..=600 {
+        let mut k = last;
+        k.et += 0.1 * i as f64;
+        k.energy = (full.finish_level - 1.0 * i as f32 / 600.0).max(0.0);
+        k.fuel = (last.fuel - 0.5 * i as f32 / 600.0).max(0.0);
+        k.pit = false;
+        after.ticks.push(k);
+    }
+    let a = apex_core::engineer_replay::replay(&after, plan, loss);
+    assert_eq!(a.finish_level, full.finish_level, "le roulage après le drapeau change le niveau à l'arrivée");
+    assert_eq!(a.stops, full.stops, "le roulage après le drapeau change le jugement du plein");
+
+    // (B) Second ravitaillement fabriqué au tour 30 : 20 s dans les stands, +10 % d'énergie ensuite.
+    let mut two = r.clone();
+    let t30 = two.ticks.iter().position(|k| k.lap == 30).unwrap() + 50;
+    for (i, k) in two.ticks.iter_mut().enumerate().skip(t30) {
+        if i < t30 + 200 {
+            k.pit = true;
+        }
+        if i >= t30 + 100 {
+            k.energy += 10.0;
+            k.fuel += 7.0;
+        }
+    }
+    let b = apex_core::engineer_replay::replay(&two, plan, loss);
+    assert_eq!(b.stops.len(), 2);
+    assert!(!b.stops[0].evaluable, "un arrêt suivi d'un autre plein est jugé jusqu'à l'arrivée");
+    assert!(b.stops[1].evaluable);
+    assert!(full.stops[0].evaluable);
 }
