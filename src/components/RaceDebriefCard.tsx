@@ -98,19 +98,19 @@ export function RaceDebriefCard({ d }: { d: RaceDebrief }) {
 
       {d.flag && (
         <div className="rd-class">
-          <h3 className="rd-title">Fin de course : tours annoncés</h3>
+          <h3 className="rd-title">Fin de course : tours restants calculés</h3>
           <p className="rd-energy">{flagHeadline(d.flag)}</p>
           {d.flag.calls.length > 0 && (
             <div className="rd-flag-wrap"><table className="rd-flag">
               <thead>
-                <tr><th>Passage</th><th className="num">Chrono</th><th className="num">Annoncés</th><th className="num">Courus</th><th>Verdict</th></tr>
+                <tr><th>Passage</th><th className="num">Chrono</th><th className="num">Calculés</th><th className="num">Courus</th><th>Verdict</th></tr>
               </thead>
               <tbody>
                 {d.flag.calls.map((c) => (
                   <tr key={c.before_finish}>
                     <td>Tour {c.total_laps} <span className="muted">· {c.before_finish === 1 ? "dernier" : `${c.before_finish}e avant`}</span></td>
                     <td className="num mono">{chronoText(c.chrono_left_s)}</td>
-                    <td className="num mono">{c.announced ?? "—"}</td>
+                    <td className="num mono">{c.computed ?? "—"}</td>
                     <td className="num mono">{c.actual}</td>
                     <td><Badge tone={c.error == null ? "neutral" : c.error === 0 ? "gain" : c.error < 0 ? "danger" : "loss"}>{callVerdict(c)}</Badge></td>
                   </tr>
@@ -118,7 +118,7 @@ export function RaceDebriefCard({ d }: { d: RaceDebrief }) {
               </tbody>
             </table></div>
           )}
-          <p className="muted t-sm">Calcul de l'ingénieur rejoué sur ton enregistrement, pas le journal de la radio. Arrivée prouvée par le passage du leader après la fin du chrono ; sinon rien n'est jugé.</p>
+          <p className="muted t-sm">Chiffres recalculés par l'ingénieur sur ton enregistrement : ce n'est pas ce que tu as entendu (la radio ne donne pas ce chiffre à chaque tour ; seul le journal de la course le dit). Arrivée prouvée par le passage du leader après la fin du chrono ; sinon rien n'est jugé.</p>
         </div>
       )}
 

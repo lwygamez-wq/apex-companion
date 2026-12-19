@@ -1009,11 +1009,13 @@ export interface FlagCall {
   total_laps: number;
   /** Chrono restant à ce passage (s, négatif après la fin du chrono). */
   chrono_left_s: number;
-  announced: number | null;
+  /** Tours restants calculés par l'ingénieur rejoué (pas une phrase entendue). */
+  computed: number | null;
   actual: number;
-  /** announced − actual : négatif = sous-estimation. */
+  /** computed − actual : négatif = sous-estimation. */
   error: number | null;
-  said: string | null;
+  /** Phrase que l'ingénieur rejoué produit à ce passage ; jamais présentée comme entendue. */
+  replayed_line: string | null;
 }
 
 export interface FlagReview {

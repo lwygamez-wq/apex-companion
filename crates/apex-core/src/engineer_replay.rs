@@ -72,6 +72,9 @@ pub struct ReplayReport {
     pub missing: Vec<String>,
     /// Fin de course : arrivée prouvée et tours annoncés aux 5 derniers passages (`analysis::flag`).
     pub flag: crate::analysis::flag::FlagReview,
+    /// Vérités mesurées (tours réels, pleins) jusqu'à l'arrivée prouvée (0.60.1). `false` : arrivée non
+    /// prouvée, mesurées jusqu'au dernier passage enregistré, donc non évaluables pour juger un plein.
+    pub finish_proven: bool,
 }
 
 /// En-tête de séance façon iRacing, comme celui du direct (`lmu::live_yaml`).
@@ -126,6 +129,19 @@ pub fn replay(r: &Recording, plan: EngineerPlan, pit_loss_s: Option<f32>) -> Rep
             crossings.push((i, t[i].lap));
         }
     }
+    // Vérité (pas une prévision : elle peut lire toute la course) : l'arrivée prouvée par le passage du
+    // leader (`analysis::flag`), jamais le dernier passage enregistré, qui peut être un tour de
+    // décélération ou une fin tronquée (0.60.1).
+    let last_et = t.last().map(|k| k.et).unwrap_or(0.0);
+    let proven = crate::analysis::flag::prove_finish(&r.laps, top, last_et);
+    let proven_i = proven.as_ref().ok().and_then(|f| crossings.iter().find(|(j, _)| (t[*j].et - f.et).abs() < 2.0).map(|c| c.0));
+    rep.finish_proven = proven_i.is_some();
+    if let Some(fi) = proven_i {
+        crossings.retain(|(j, _)| *j <= fi);
+    } else {
+        let why = proven.err().unwrap_or_else(|| "passage d'arrivée introuvable dans les échantillons".into());
+        rep.missing.push(format!("Arrivée non prouvée ({why}) : tours réels et pleins mesurés jusqu'au dernier passage enregistré, non évaluables."));
+    }
     let finish_i = crossings.last().map(|c| c.0).unwrap_or(t.len() - 1);
     let laps_after = |i: usize| -> f32 { ((dist[finish_i] - dist[i]) / len).max(0.0) as f32 };
 
@@ -149,6 +165,11 @@ pub fn replay(r: &Recording, plan: EngineerPlan, pit_loss_s: Option<f32>) -> Rep
         }
     }
 
+    // Dernier passage enregistré à cet instant. Avant le premier passage, le premier relevé sert pour le
+    // chrono seul : la fin du chrono (`mEndET`) est une constante de séance que le jeu donne en direct dès
+    // le départ (identique à 0,01 s près sur les 72 relevés de Monza, 18 nov.) ; ne pas la donner rendrait
+    // le rejeu différent du direct (contre-audit 0.60.1 : sans elle, plein à 68 % au lieu de 72 % et deux
+    // sous-estimations fictives à Monza 20:10). L'écart au leader, lui, n'est jamais lu dans le futur.
     let ev_at = |et: f64| r.laps.iter().rev().find(|e| e.et <= et).or(r.laps.first());
     let mut entry_fill: Vec<(usize, f32, f32, f32)> = vec![]; // (tick, fill, laps_exact, per_lap)
     let mut was_pit = false;
@@ -221,7 +242,7 @@ pub fn replay(r: &Recording, plan: EngineerPlan, pit_loss_s: Option<f32>) -> Rep
         }
     }
     rep.laps = crossings.len() as i32;
-    rep.flag = crate::analysis::flag::review(&r.laps, &at_line, top, t.last().map(|k| k.et).unwrap_or(0.0));
+    rep.flag = crate::analysis::flag::review(&r.laps, &at_line, top, last_et);
     let fin = t[finish_i.saturating_sub(1)..].iter().chain(t[crossings.iter().rev().nth(1).map(|c| c.0).unwrap_or(0)..finish_i].iter()).filter(|k| !k.pit).map(&level).fold(f32::MAX, f32::min);
     rep.finish_level = if fin == f32::MAX { 0.0 } else { fin };
 

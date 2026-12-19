@@ -49,6 +49,10 @@ pub fn prove_finish(events: &[LapEvent], top_class: bool, last_et: f64) -> Resul
     if !top_class {
         return Err("hors catégorie la plus rapide : le passage du leader général n'est pas mesuré de façon sûre".into());
     }
+    // Passages depuis le dernier avant zéro : un trou ou un doublon fausserait le passage d'arrivée
+    // (0.60.1, un passage manquant ferait prendre le suivant pour l'arrivée).
+    let from = events.iter().rposition(|e| e.et < t0 - 0.5).unwrap_or(0);
+    continuous(&events[from..])?;
     let mut saw_after_zero = false;
     for e in events.iter().filter(|e| e.et >= t0 - 0.5) {
         saw_after_zero = true;
@@ -74,7 +78,19 @@ pub fn prove_finish(events: &[LapEvent], top_class: bool, last_et: f64) -> Resul
     })
 }
 
-/// Une annonce de l'ingénieur à un des derniers passages, et la vérité.
+/// Compteur de tours qui avance d'exactement 1 à chaque passage enregistré.
+fn continuous(events: &[LapEvent]) -> Result<(), String> {
+    for w in events.windows(2) {
+        match w[1].total_laps - w[0].total_laps {
+            1 => {}
+            0 => return Err(format!("passage enregistré en double (tour {}) : compte des tours incertain", w[1].total_laps)),
+            _ => return Err(format!("passage manquant entre les tours {} et {} : compte des tours incertain", w[0].total_laps, w[1].total_laps)),
+        }
+    }
+    Ok(())
+}
+
+/// Un calcul de l'ingénieur à un des derniers passages, et la vérité.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct FlagCall {
     /// Passages restants avant l'arrivée à ce moment (5 = cinquième avant, 1 = dernier tour commencé).
@@ -83,14 +99,16 @@ pub struct FlagCall {
     pub total_laps: i32,
     /// Temps de chrono restant à ce passage (s, négatif après la fin du chrono).
     pub chrono_left_s: f64,
-    /// Tours restants annoncés (tour qui commence compris) ; `None` : l'ingénieur ne donnait plus de chiffre.
-    pub announced: Option<u32>,
+    /// Tours restants calculés par l'ingénieur rejoué (tour qui commence compris) ; `None` : pas de chiffre.
+    /// C'est un calcul, pas une phrase entendue : la radio ne donne pas ce chiffre à chaque passage.
+    pub computed: Option<u32>,
     /// Tours réellement parcourus jusqu'au drapeau (tour qui commence compris).
     pub actual: u32,
-    /// `announced − actual` : négatif = sous-estimation (risque de panne), positif = surestimation.
+    /// `computed − actual` : négatif = sous-estimation (risque de panne), positif = surestimation.
     pub error: Option<i32>,
-    /// Message de stratégie dit à ce passage dans le rejeu, s'il y en a un (calcul rejoué, pas le journal).
-    pub said: Option<String>,
+    /// Phrase de stratégie que l'ingénieur rejoué produit à ce passage, s'il y en a une. Ce n'est pas ce
+    /// que le pilote a entendu : seul le journal d'Apex de la même course le dit.
+    pub replayed_line: Option<String>,
 }
 
 /// Fin de course vérifiée : arrivée prouvée et les cinq derniers passages, ou raison de l'exclusion.
@@ -103,27 +121,31 @@ pub struct FlagReview {
     pub exact: u32,
     pub under: u32,
     pub over: u32,
-    /// Passages où l'ingénieur ne donnait plus de chiffre.
+    /// Passages sans chiffre calculé (pas un échec en soi).
     pub silent: u32,
 }
 
-/// Juge les annonces faites à tes passages de ligne (`(temps de séance, tours annoncés, message dit)`,
+/// Juge les calculs faits à tes passages de ligne (`(temps de séance, tours calculés, phrase rejouée)`,
 /// dans l'ordre) contre l'arrivée prouvée. Seuls les 5 derniers passages avant l'arrivée sont gardés.
-pub fn review(events: &[LapEvent], announced: &[(f64, Option<u32>, Option<String>)], top_class: bool, last_et: f64) -> FlagReview {
+pub fn review(events: &[LapEvent], computed: &[(f64, Option<u32>, Option<String>)], top_class: bool, last_et: f64) -> FlagReview {
     let finish = match prove_finish(events, top_class, last_et) {
         Ok(f) => f,
         Err(e) => return FlagReview { excluded: Some(e), ..Default::default() },
     };
-    // Tes passages, de l'enregistrement, jusqu'à l'arrivée comprise.
-    let crossings: Vec<&LapEvent> = events.iter().filter(|e| e.et <= finish.et + 0.01).collect();
-    let n = crossings.len();
+    // Tes 5 passages avant l'arrivée et l'arrivée : un par tour, sans trou ni doublon. Les tours courus
+    // se comptent sur le compteur du jeu, pas sur le nombre de relevés.
+    let window: Vec<&LapEvent> = events.iter().filter(|e| e.et <= finish.et + 0.01 && e.total_laps >= finish.total_laps - 5).collect();
+    let owned: Vec<LapEvent> = window.iter().map(|e| **e).collect();
+    if let Err(e) = continuous(&owned) {
+        return FlagReview { excluded: Some(e), ..Default::default() };
+    }
     let mut out = FlagReview { finish: Some(finish), ..Default::default() };
-    for (k, e) in crossings.iter().enumerate().take(n.saturating_sub(1)).skip(n.saturating_sub(6)) {
-        let actual = (n - 1 - k) as u32;
-        // L'annonce relevée au même passage (à 2 s près : le coach voit la ligne un échantillon après).
-        let hit = announced.iter().find(|(t, _, _)| (t - e.et).abs() < 2.0);
+    for e in window.iter().filter(|e| e.total_laps < finish.total_laps) {
+        let actual = (finish.total_laps - e.total_laps) as u32;
+        // Le calcul relevé au même passage (à 2 s près : le coach voit la ligne un échantillon après).
+        let hit = computed.iter().find(|(t, _, _)| (t - e.et).abs() < 2.0);
         let a = hit.and_then(|(_, a, _)| *a);
-        let said = hit.and_then(|(_, _, m)| m.clone());
+        let replayed_line = hit.and_then(|(_, _, m)| m.clone());
         let error = a.map(|a| a as i32 - actual as i32);
         match error {
             Some(0) => out.exact += 1,
@@ -131,7 +153,7 @@ pub fn review(events: &[LapEvent], announced: &[(f64, Option<u32>, Option<String
             Some(_) => out.over += 1,
             None => out.silent += 1,
         }
-        out.calls.push(FlagCall { before_finish: actual, total_laps: e.total_laps, chrono_left_s: finish.chrono_zero_et - e.et, announced: a, actual, error, said });
+        out.calls.push(FlagCall { before_finish: actual, total_laps: e.total_laps, chrono_left_s: finish.chrono_zero_et - e.et, computed: a, actual, error, replayed_line });
     }
     out
 }
@@ -196,5 +218,34 @@ mod tests {
         // Rien n'est jugé quand l'arrivée n'est pas prouvée.
         let r = review(&race(20.0, &[919.0, 1019.0]), &[(919.0, Some(1), None)], true, 1019.0);
         assert!(r.excluded.is_some() && r.calls.is_empty());
+    }
+
+    /// Contre-audit 0.60.1 : le compte des tours suit le compteur du jeu, sans trou ni doublon.
+    #[test]
+    fn missing_duplicated_or_extra_crossings() {
+        let calls = [(719.0, Some(4), None), (819.0, Some(3), None), (919.0, Some(2), None), (1019.0, Some(1), None)];
+        let base = review(&race(20.0, &[719.0, 819.0, 919.0, 1019.0, 1119.0]), &calls, true, 1119.0);
+        assert_eq!(base.finish.unwrap().et, 1119.0);
+        // Tour de décélération enregistré après l'arrivée : même verdict.
+        let cool = review(&race(20.0, &[719.0, 819.0, 919.0, 1019.0, 1119.0, 1260.0]), &calls, true, 1260.0);
+        assert_eq!(cool, base);
+        // Passage manquant juste après la fin du chrono (1 019) : sans contrôle, 1 119 serait pris pour
+        // l'arrivée alors que c'était 1 019 ou plus tard. Non jugé.
+        let mut gap = race(20.0, &[719.0, 819.0, 919.0, 1119.0, 1219.0]);
+        for (i, e) in gap.iter_mut().enumerate() {
+            e.total_laps = 9 + i as i32 + (i >= 3) as i32;
+        }
+        let r = review(&gap, &calls, true, 1219.0);
+        assert!(r.excluded.as_deref().unwrap().contains("manquant") && r.calls.is_empty());
+        // Passage en double : non jugé.
+        let mut dup = race(20.0, &[719.0, 819.0, 919.0, 1019.0, 1119.0]);
+        dup.insert(4, dup[3]);
+        dup[4].et += 0.2;
+        let r = review(&dup, &calls, true, 1119.0);
+        assert!(r.excluded.as_deref().unwrap().contains("double"));
+        // Calcul présent, phrase rejouée absente : jugé ; aucun calcul : « sans chiffre », pas un échec.
+        assert!(base.calls.iter().all(|c| c.replayed_line.is_none()));
+        let silent = review(&race(20.0, &[719.0, 819.0, 919.0, 1019.0, 1119.0]), &[], true, 1119.0);
+        assert_eq!((silent.exact, silent.under, silent.over, silent.silent), (0, 0, 0, 4));
     }
 }

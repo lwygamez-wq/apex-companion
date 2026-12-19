@@ -184,7 +184,9 @@ fn snapshot(svc: &AppService, id: i64, file: &Path, rule: &mut Vec<String>) -> V
             for (l, m) in &rep.after_last_stop {
                 rule.push(format!("{} T{l} : consigne après le dernier arrêt « {m} »", file.display()));
             }
-            for s in &rep.stops {
+            // Plein jugé seulement contre une arrivée prouvée (0.60.1) : sinon la distance réelle est celle du
+            // dernier passage enregistré (fin tronquée, tour de décélération), non évaluable.
+            for s in rep.stops.iter().filter(|_| rep.finish_proven) {
                 match s.spare_laps_if_announced {
                     Some(x) if (0.3..=0.8).contains(&x) => {}
                     x => rule.push(format!("{} arrêt T{} : arrivée {x:?} tour(s) en suivant l'ingénieur ({:?} % annoncés, {:.1} nécessaires), hors 0,3–0,8", file.display(), s.lap, s.announced, s.needed)),
@@ -195,6 +197,7 @@ fn snapshot(svc: &AppService, id: i64, file: &Path, rule: &mut Vec<String>) -> V
                 "stops": rep.stops.iter().map(|s| json!({ "lap": s.lap, "set": s.set, "announced": s.announced, "needed": s.needed, "laps_est": s.laps_est, "laps_true": s.laps_true, "per_est": s.per_lap_est, "per_true": s.per_lap_true, "spare_if_announced": s.spare_laps_if_announced, "spare_actual": s.spare_laps_actual })).collect::<Vec<_>>(),
                 "line_exact_errors": rep.line_calls.iter().filter_map(|c| c.exact_est.map(|e| e - c.exact_true)).collect::<Vec<_>>(),
                 "said": rep.said,
+                "finish_proven": rep.finish_proven,
                 "after_last_stop": rep.after_last_stop,
             })
         });
@@ -227,7 +230,7 @@ fn snapshot(svc: &AppService, id: i64, file: &Path, rule: &mut Vec<String>) -> V
         json!({
             "excluded": f.excluded,
             "finish_et": f.finish.map(|x| x.et),
-            "calls": f.calls.iter().map(|c| json!([c.before_finish, c.announced, c.actual, c.error])).collect::<Vec<_>>(),
+            "calls": f.calls.iter().map(|c| json!([c.before_finish, c.computed, c.actual, c.error])).collect::<Vec<_>>(),
         })
     });
 
@@ -453,4 +456,80 @@ fn real_sessions_do_not_regress() {
     }
     assert!(failures.is_empty(), "écarts sur données réelles : {failures:?} (voir la sortie ; changement voulu : APEX_UPDATE_SNAPSHOTS=1)");
     assert!(rule.is_empty(), "{} conseil(s) sans chiffre mesuré", rule.len());
+}
+
+/// Contre-audit 0.60.1, sur la vraie course de Monza (18 nov., 20:10) : le rejeu ne dépend pas de ce qui
+/// suit l'arrivée (tour de décélération ajouté : mêmes vérités, mêmes verdicts), ne juge rien sur une fin
+/// tronquée, et ne lit pas le futur pour prévoir (même course coupée au tour 20 : mêmes calculs avant).
+#[test]
+fn replay_ignores_what_follows_the_flag_and_never_reads_ahead() {
+    let Some(dir) = std::env::var_os("APEX_CORPUS_DIR") else {
+        eprintln!("APEX_CORPUS_DIR non défini : test ignoré");
+        return;
+    };
+    let src = Path::new(&dir).join("lmu_Autodromo_Nazionale_Monza_2026-11-18_20-10-36_race10.apexlmu.gz");
+    if !src.exists() {
+        eprintln!("course de Monza 20:10 absente du corpus : test ignoré");
+        return;
+    }
+    let tmp = tempfile::tempdir().unwrap();
+    let r = apex_core::ingest::lmu::decode(&std::fs::read(unpack(&src, tmp.path())).unwrap()).unwrap();
+    let plan = apex_core::race_engineer::EngineerPlan::default();
+    let loss = Some(55.554565f32);
+    let full = apex_core::engineer_replay::replay(&r, plan, loss);
+    assert!(full.finish_proven && full.flag.finish.is_some());
+
+    // Tour de décélération : copie du dernier tour couru, décalée après l'arrivée, avec son passage.
+    let last_lap = r.ticks.last().unwrap().lap - 1;
+    let lap: Vec<_> = r.ticks.iter().filter(|k| k.lap == last_lap).copied().collect();
+    let shift = r.ticks.last().unwrap().et - lap[0].et + 0.05;
+    let mut cool = r.clone();
+    cool.ticks.extend(lap.iter().map(|k| {
+        let mut k = *k;
+        k.et += shift;
+        k.lap += 1;
+        k.speed *= 0.6;
+        k
+    }));
+    let mut end = *cool.ticks.last().unwrap();
+    end.et += 0.05;
+    end.lap += 1;
+    cool.ticks.push(end);
+    let (a0, a1) = (lap[0].et, lap.last().unwrap().et);
+    let extra: Vec<_> = r.anchors.iter().filter(|a| a.et >= a0 && a.et <= a1).map(|a| apex_core::ingest::lmu::Anchor { et: a.et + shift, lap_dist: a.lap_dist, total_laps: a.total_laps + 1 }).collect();
+    cool.anchors.extend(extra);
+    let mut ev = *r.laps.last().unwrap();
+    ev.et = end.et + 0.1;
+    ev.total_laps += 1;
+    ev.time_remain_s = ev.time_remain_s.map(|t| t - (end.et + 0.1 - r.laps.last().unwrap().et));
+    cool.laps.push(ev);
+    let c = apex_core::engineer_replay::replay(&cool, plan, loss);
+    assert_eq!(c.flag, full.flag, "le tour de décélération change le verdict de fin de course");
+    assert_eq!(c.stops, full.stops, "le tour de décélération change le jugement du plein");
+    assert_eq!(c.line_calls, full.line_calls, "le tour de décélération change les tours réels");
+    assert_eq!(c.laps, full.laps);
+
+    // Fin tronquée 30 s avant l'arrivée : rien n'est jugé.
+    let f_et = full.flag.finish.unwrap().et;
+    let mut cut = r.clone();
+    cut.ticks.retain(|k| k.et < f_et - 30.0);
+    cut.anchors.retain(|a| a.et < f_et - 30.0);
+    cut.laps.retain(|e| e.et < f_et - 30.0);
+    let t = apex_core::engineer_replay::replay(&cut, plan, loss);
+    assert!(!t.finish_proven && t.flag.excluded.is_some() && t.flag.calls.is_empty());
+    assert!(t.missing.iter().any(|m| m.contains("Arrivée non prouvée")));
+
+    // Même course coupée au passage du tour 20 : ce qu'il calcule et dit avant est identique.
+    let cut_et = r.laps.iter().find(|e| e.total_laps == 20).unwrap().et + 1.0;
+    let mut early = r.clone();
+    early.ticks.retain(|k| k.et < cut_et);
+    early.anchors.retain(|a| a.et < cut_et);
+    early.laps.retain(|e| e.et < cut_et);
+    let e = apex_core::engineer_replay::replay(&early, plan, loss);
+    let calc = |v: &[apex_core::engineer_replay::LineCall]| v.iter().map(|c| (c.lap, c.laps_left, c.exact_est, c.fill)).collect::<Vec<_>>();
+    let n = e.line_calls.len();
+    assert!(n >= 15, "{n} passages avant le tour 20");
+    assert_eq!(calc(&e.line_calls), calc(&full.line_calls[..n]), "un calcul avant le tour 20 dépend de la suite de la course");
+    let said_before: Vec<_> = full.said.iter().filter(|(l, _)| *l < 20).cloned().collect();
+    assert_eq!(e.said.iter().filter(|(l, _)| *l < 20).cloned().collect::<Vec<_>>(), said_before);
 }

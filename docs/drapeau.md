@@ -53,3 +53,30 @@ Courses exploitables : 1. Sous-estimations : 0 avant, 0 après. Surestimations :
 ## À contrôler par Alex en piste
 
 Course au temps LMU en Hypercar : au passage qui suit la fin du chrono, l'ingénieur doit encore donner « 1 tour » si le leader n'a pas encore passé la ligne ; puis verser le `.apexlmu` et le journal au corpus.
+
+## Contre-audit de la 0.60 et 0.60.1 (19 déc. 2026)
+
+Trois observations du directeur produit (Notion, « Contre-audit P1 »), examinées une par une sur le corpus.
+
+1. **« Annoncé » désignait un calcul** : confirmé. Sur Monza 20:10, les 5 chiffres sont calculés par l'ingénieur rejoué, et aucune phrase radio n'est associée à ces passages. Corrigé : le débrief dit « calculés » et « l'ingénieur comptait ». Il rappelle que seul le journal de la même course dit ce qui a été entendu. Champs renommés `computed` et `replayed_line`. Un passage sans calcul reste « sans chiffre », ce n'est pas un échec.
+2. **Le chrono avant le premier passage est reconstruit à partir du premier relevé (futur)** : exact dans le code, mais **contesté** sur le fond, chiffres à l'appui.
+   - La fin du chrono (`mEndET`) est une constante de séance : 3727,00 s sur les 37 relevés de Monza 20:10, 3724,00 s sur les 35 de 21:39, au centième près.
+   - En direct, le jeu la donne à chaque échantillon dès le départ.
+   - Je l'ai testé : rejeu sans elle avant le premier passage → plein demandé à 68 % au lieu de 72 % et deux sous-estimations fictives sur Monza 20:10. Le rejeu « strictement causal » s'éloigne du direct.
+   - Le calcul est donc conservé et documenté. L'écart au leader n'est, lui, jamais lu dans le futur.
+   - Le test demandé est ajouté : même course coupée au tour 20, mêmes calculs, mêmes pleins et mêmes phrases avant le tour 20.
+3. **Tours réels et pleins mesurés jusqu'au dernier passage enregistré** : confirmé.
+   - Aucun effet sur le corpus actuel : chaque enregistrement s'arrête au drapeau.
+   - Monza 21:39 voyait pourtant son plein jugé (règle 0,3–0,8 tour) contre une arrivée non prouvée.
+   - Correctif : les vérités du rejeu s'arrêtent à l'arrivée prouvée (`finish_proven`). Sans arrivée prouvée, rien n'est retiré du banc, mais les mesures sont marquées « non évaluables » et la règle de plein ne s'applique pas. Effet sur le corpus : seule Monza 21:39 sort de la règle de plein.
+   - `flag.rs` vérifie que le compteur de tours avance d'exactement 1 : un passage manquant ou en double fait passer la course en « non jugé ». Les tours courus se comptent sur le compteur du jeu.
+
+Tests 0.60.1 :
+- `analysis::flag::missing_duplicated_or_extra_crossings` : tour de décélération sans effet, passage manquant et doublon non jugés, calcul sans phrase jugé, silence non compté comme échec.
+- `real_corpus::replay_ignores_what_follows_the_flag_and_never_reads_ahead`, sur la vraie course de Monza 20:10 :
+  - tour de décélération ajouté : mêmes verdicts de fin, mêmes pleins jugés, mêmes tours réels ;
+  - fin tronquée 30 s avant l'arrivée : rien n'est jugé ;
+  - course coupée au tour 20 : mêmes calculs avant.
+- Sans le correctif, le test du tour de décélération échoue : le jugement du plein change.
+
+Instantanés : seulement des renommages (`announced` → `computed`, `said` → `replayed_line`) et le nouveau champ `finish_proven` (vrai pour Monza 20:10, faux pour 21:39). Aucun chiffre n'a changé.
