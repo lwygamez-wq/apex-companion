@@ -1034,47 +1034,47 @@
       "calls": [
         {
           "actual": 5,
-          "announced": 5,
           "before_finish": 5,
           "chrono_left_s": 343.0,
+          "computed": 5,
           "error": 0,
-          "said": null,
+          "replayed_line": null,
           "total_laps": 32
         },
         {
           "actual": 4,
-          "announced": 4,
           "before_finish": 4,
           "chrono_left_s": 244.4,
+          "computed": 4,
           "error": 0,
-          "said": null,
+          "replayed_line": null,
           "total_laps": 33
         },
         {
           "actual": 3,
-          "announced": 3,
           "before_finish": 3,
           "chrono_left_s": 146.8,
+          "computed": 3,
           "error": 0,
-          "said": null,
+          "replayed_line": null,
           "total_laps": 34
         },
         {
           "actual": 2,
-          "announced": 2,
           "before_finish": 2,
           "chrono_left_s": 43.4,
+          "computed": 2,
           "error": 0,
-          "said": null,
+          "replayed_line": null,
           "total_laps": 35
         },
         {
           "actual": 1,
-          "announced": 1,
           "before_finish": 1,
           "chrono_left_s": -55.2,
+          "computed": 1,
           "error": 0,
-          "said": null,
+          "replayed_line": null,
           "total_laps": 36
         }
       ],
@@ -1253,6 +1253,7 @@
   },
   "engineer_replay": {
     "after_last_stop": [],
+    "finish_proven": true,
     "line_exact_errors": [
       -3.0,
       -3.0,

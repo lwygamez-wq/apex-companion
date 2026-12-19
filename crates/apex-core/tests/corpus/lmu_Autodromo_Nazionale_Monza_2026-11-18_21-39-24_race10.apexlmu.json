@@ -1023,6 +1023,7 @@
   },
   "engineer_replay": {
     "after_last_stop": [],
+    "finish_proven": false,
     "line_exact_errors": [
       -1.0,
       -1.0,

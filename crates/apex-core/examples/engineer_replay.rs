@@ -37,7 +37,7 @@ fn main() {
                 let f = rep.flag.finish.unwrap();
                 println!("  DRAPEAU arrivée prouvée à {:.1} s (tour {}), chrono à zéro {:.1} s, leader à {:.1} s : exacts {} sous {} sur {} muets {}", f.et, f.total_laps, f.chrono_zero_et, f.leader_flag_et, rep.flag.exact, rep.flag.under, rep.flag.over, rep.flag.silent);
                 for c in &rep.flag.calls {
-                    println!("    {} avant l'arrivée (tour {}, chrono {:+.1} s) : annoncé {:?}, réel {}, écart {:?} {}", c.before_finish, c.total_laps, c.chrono_left_s, c.announced, c.actual, c.error, c.said.as_deref().unwrap_or(""));
+                    println!("    {} avant l'arrivée (tour {}, chrono {:+.1} s) : calculé {:?}, couru {}, écart {:?} {}", c.before_finish, c.total_laps, c.chrono_left_s, c.computed, c.actual, c.error, c.replayed_line.as_deref().unwrap_or(""));
                 }
             }
         }
