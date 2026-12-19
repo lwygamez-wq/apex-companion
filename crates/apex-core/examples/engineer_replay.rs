@@ -1,9 +1,12 @@
 //! Rejoue l'ingénieur de course sur des enregistrements LMU et compare ses consignes à la course réelle.
 //! `cargo run --release -p apex-core --example engineer_replay -- course.apexlmu [autres…]`
-use apex_core::engineer_replay::replay;
+use apex_core::analysis::pit_box::{learn, observe};
+use apex_core::engineer_replay::replay_with_box;
 use apex_core::race_engineer::EngineerPlan;
 
 fn main() {
+    // Box appris sur les autres fichiers donnés, antérieurs seulement (comme en direct).
+    let all: Vec<_> = std::env::args().skip(1).flat_map(|p| observe(&apex_core::ingest::lmu::decode(&std::fs::read(&p).expect("lecture")).expect("décodage"))).collect();
     for p in std::env::args().skip(1) {
         let r = apex_core::ingest::lmu::decode(&std::fs::read(&p).expect("lecture")).expect("décodage");
         // Temps perdu par arrêt mesuré sur cette course : tours de rentrée + sortie − 2 tours médians.
@@ -23,7 +26,9 @@ fn main() {
             None => own.first().copied(),
         };
         println!("temps d'arrêt mesuré sur la course : {own:?} ; rejoué avec {loss:?} (l'app en direct lit l'historique du circuit)");
-        let rep = replay(&r, EngineerPlan::default(), loss);
+        let k = learn(&all, &r.header.track, r.header.track_length_m, r.header.started_at_unix);
+        println!("box : appris {:?}, {} course(s) antérieure(s), {:?}", k.learned, k.sessions, k.reason);
+        let rep = replay_with_box(&r, EngineerPlan::default(), loss, &k);
         println!("\n=== {} · {} · {} tours · arrivée {:.1}", p.rsplit('/').next().unwrap_or(&p), r.header.car, rep.laps, rep.finish_level);
         for m in &rep.missing {
             println!("  manque : {m}");
@@ -50,6 +55,7 @@ fn main() {
         for s in &rep.stops {
             println!("  ARRÊT T{} : réglé {:.1}, annoncé {:?} (entrée {}), fallait {:.1} | distance est {:?} vraie {:.2} | conso est {:?} vraie {:.2} | utilisé {:.1} | reste si annoncé {:?} tours, réel {:.2} tours | erreurs : distance {:?} conso {:?} arrondi {:?}",
                 s.lap, s.set, s.announced, s.announced_at_entry, s.needed, s.laps_est, s.laps_true, s.per_lap_est, s.per_lap_true, s.used_after, s.spare_laps_if_announced, s.spare_laps_actual, s.err_distance, s.err_consumption, s.err_rounding);
+            println!("    box vu {:?} | écran avant l'entrée {:?} (provisoire {}) → entrée {:?} | part distance {:?} conso {:?} | écran changé dans la voie {}", s.box_seen, s.before_entry, s.before_provisional, s.announced, s.change_distance, s.change_consumption, s.lane_changed);
         }
     }
 }

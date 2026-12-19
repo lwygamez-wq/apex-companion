@@ -10,6 +10,7 @@ pub mod goals;
 pub mod insights;
 pub mod offtrack;
 pub mod phases;
+pub mod pit_box;
 pub mod plan;
 pub mod progress;
 pub mod race;

@@ -164,6 +164,11 @@ export interface EngineerCall {
   mfd_energy: number | null;
   game_laps_for_fill: number | null;
   laps_after_stop: number | null;
+  /** Base du niveau à régler : tours après l'arrêt et consommation retenue (0.61). */
+  fill_laps?: number | null;
+  fill_per?: number | null;
+  /** Position du box pas encore apprise : chiffre définitif à l'entrée des stands. */
+  fill_provisional?: boolean;
 }
 
 export interface RaceStrategyView {
