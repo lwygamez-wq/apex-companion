@@ -33,7 +33,7 @@ Courses exploitables : 1. Sous-estimations : 0 avant, 0 après. Surestimations :
 
 ## Correctif
 
-`live_coach.rs` : l'heure de fin du chrono (`chrono_zero_et`) est retenue tant que le chrono est positif ; une fois à zéro, le temps restant devient `zéro − maintenant` (négatif) et `laps_to_flag` compte le passage du leader. Il renvoie « rien » une fois l'arrivée passée (plus d'annonce de tour). Même calcul que la version avant zéro (test `laps_left_after_the_chrono_ended`). Hors catégorie la plus rapide : inchangé.
+`live_coach.rs` : l'heure de fin du chrono (`chrono_zero_et`) est retenue tant que le chrono est positif ; une fois à zéro, le temps restant devient `zéro − maintenant` (négatif) et `laps_to_flag` compte le passage du leader. Il renvoie « rien » une fois l'arrivée passée (plus d'annonce de tour). Même calcul que la version avant zéro (test `laps_left_after_the_chrono_ended`). Hors catégorie la plus rapide : inchangé (rien après la fin du chrono, écart au leader général inconnu ; test `hypercar_class_comes_from_the_live_session`).
 
 ## Tests déterministes (`analysis/flag.rs`)
 

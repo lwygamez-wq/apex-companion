@@ -696,6 +696,10 @@ impl LiveCoach {
             let t = left - pits;
             if !self.top_class {
                 // Hors catégorie la plus rapide : le leader est dans une autre catégorie, un tour de plus possible.
+                // Son écart n'est pas connu : après la fin du chrono, on ne compte plus (comme avant la 0.60).
+                if self.time_remain <= 0.0 {
+                    return None;
+                }
                 return Some(rem + ((t - rem * lt) / lt).ceil().max(0.0) + 1.0);
             }
             // Le drapeau tombe quand le leader passe la ligne après la fin du chrono ; on finit le tour en
@@ -1371,6 +1375,22 @@ mod tests {
         assert!(coach.top_class);
         let (lmp2, _) = LiveCoach::new(&live_yaml(&frame(0.0, 0.0, 0.0, 0.0, 10)).unwrap(), None, vec![], None);
         assert!(!lmp2.top_class);
+        // Hors catégorie la plus rapide, chrono fini (0.60) : l'écart au leader général n'est pas connu,
+        // l'ingénieur ne compte plus (rien plutôt qu'un « 1 tour » répété jusqu'à l'arrivée).
+        let mut lmp2 = lmp2;
+        let race = lmp2.builder.session_info().session_types.iter().find(|(_, l)| SessionKind::from_label(l) == SessionKind::Race).map(|(n, _)| *n as f64);
+        if let Some(n) = race {
+            lmp2.last_session_num = n;
+            lmp2.lap_times.extend([100.0, 100.0, 100.0]);
+            lmp2.time_remain = 50.0;
+            assert_eq!(lmp2.race_laps_left(), Some(2.0));
+            lmp2.time_remain = 0.0;
+            lmp2.chrono_zero_et = Some(1000.0);
+            lmp2.now_et = 1010.0;
+            assert_eq!(lmp2.race_laps_left(), None);
+        } else {
+            panic!("séance de course absente du jeu d'essai");
+        }
     }
 
     #[test]
