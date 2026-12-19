@@ -697,6 +697,7 @@
     "energy_per_lap": null,
     "fill_needed": null,
     "fill_set": null,
+    "flag": null,
     "losses": [
       {
         "detail": "1 tour à plus de 2,0 s de ta médiane (1:00.1). Les plus coûteux : tour 5 (+2,4 s). 1 avec sortie de piste.",
@@ -717,6 +718,7 @@
   },
   "engineer_replay": null,
   "fastest": 7,
+  "flag": null,
   "lap_2": true,
   "laps": [
     {

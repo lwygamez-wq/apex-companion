@@ -803,6 +803,7 @@
     "energy_per_lap": null,
     "fill_needed": null,
     "fill_set": null,
+    "flag": null,
     "losses": [
       {
         "detail": "2 tours à plus de 2,0 s de ta médiane (1:05.9). Les plus coûteux : tour 15 (+41,4 s), tour 4 (+2,1 s). 2 avec sortie de piste, dont 2 à Virage 1.",
@@ -829,6 +830,7 @@
   },
   "engineer_replay": null,
   "fastest": 12,
+  "flag": null,
   "lap_2": true,
   "laps": [
     {

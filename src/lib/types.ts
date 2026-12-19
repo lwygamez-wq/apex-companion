@@ -992,6 +992,38 @@ export interface RaceDebrief {
   class_pace: ClassPaceView | null;
   /** Usure anormale d'un pneu sur un tour (≥ 3 × la médiane), avec l'endroit et ce qui a été mesuré. */
   wear_events: WearEvent[];
+  /** Fin de course (0.60) : arrivée prouvée et tours annoncés aux 5 derniers passages, rejoués. */
+  flag?: FlagReview | null;
+}
+
+export interface FlagFinish {
+  et: number;
+  total_laps: number;
+  chrono_zero_et: number;
+  leader_flag_et: number;
+}
+
+export interface FlagCall {
+  /** Passages restants avant l'arrivée (5 … 1). */
+  before_finish: number;
+  total_laps: number;
+  /** Chrono restant à ce passage (s, négatif après la fin du chrono). */
+  chrono_left_s: number;
+  announced: number | null;
+  actual: number;
+  /** announced − actual : négatif = sous-estimation. */
+  error: number | null;
+  said: string | null;
+}
+
+export interface FlagReview {
+  finish: FlagFinish | null;
+  excluded: string | null;
+  calls: FlagCall[];
+  exact: number;
+  under: number;
+  over: number;
+  silent: number;
 }
 
 export interface ClassPaceView {

@@ -199,6 +199,38 @@ fn snapshot(svc: &AppService, id: i64, file: &Path, rule: &mut Vec<String>) -> V
             })
         });
 
+    // Fin de course (0.60) : arrivée prouvée par l'enregistrement et tours annoncés aux 5 derniers passages.
+    // Rien n'est jugé sans arrivée prouvée ; aucune sous-estimation tolérée sur une arrivée prouvée.
+    let flag = (m.sim == apex_core::model::SimId::Lmu && m.kind == apex_core::model::SessionKind::Race).then(|| {
+        let r = apex_core::ingest::lmu::decode(&std::fs::read(file).unwrap()).unwrap();
+        let top = apex_core::analysis::strategy::is_top_class(m.sim, r.header.car_class.as_deref());
+        let f = if r.laps.iter().any(|e| e.time_remain_s.is_some()) {
+            let hint = svc.engineer_hint(m);
+            apex_core::engineer_replay::replay(&r, hint.plan, hint.pit_loss_s).flag
+        } else {
+            apex_core::analysis::flag::review(&r.laps, &[], top, r.ticks.last().map(|k| k.et).unwrap_or(0.0))
+        };
+        if f.excluded.is_some() && !f.calls.is_empty() {
+            rule.push(format!("{} drapeau : verdict rendu sans arrivée prouvée", file.display()));
+        }
+        if f.under > 0 {
+            rule.push(format!("{} drapeau : {} sous-estimation(s) des tours restants aux derniers passages", file.display(), f.under));
+        }
+        println!(
+            "BANC drapeau {} : {}",
+            file.file_name().unwrap().to_string_lossy(),
+            match &f.excluded {
+                Some(e) => format!("non jugé ({e})"),
+                None => format!("arrivée prouvée ; exacts {}, sous-estimés {}, surestimés {}, sans chiffre {}", f.exact, f.under, f.over, f.silent),
+            }
+        );
+        json!({
+            "excluded": f.excluded,
+            "finish_et": f.finish.map(|x| x.et),
+            "calls": f.calls.iter().map(|c| json!([c.before_finish, c.announced, c.actual, c.error])).collect::<Vec<_>>(),
+        })
+    });
+
     // Banc de stratégie (courses LMU) : options comparées sur la distance réellement courue, contre
     // ce qui a été fait (arrêts, temps au stand mesuré, énergie restante à l'arrivée).
     let options = (m.sim == apex_core::model::SimId::Lmu && m.kind == apex_core::model::SessionKind::Race)
@@ -333,6 +365,7 @@ fn snapshot(svc: &AppService, id: i64, file: &Path, rule: &mut Vec<String>) -> V
         "setup_memory": setup_memory,
         "setup_diag": setup_diag,
         "engineer_replay": engineer,
+        "flag": flag,
         "radio": radio,
         "lap_2": lap_id(2).is_some(),
     }))

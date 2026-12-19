@@ -5,6 +5,7 @@ pub mod braking;
 pub mod compare;
 pub mod corners;
 pub mod debrief;
+pub mod flag;
 pub mod goals;
 pub mod insights;
 pub mod offtrack;
