@@ -23,6 +23,8 @@ describe("Au volant, trois tuiles", () => {
     expect(glanceTiles(fuel({ box_lap: 21, laps_to_box: 1, fill: 63.4, fill_provisional: true }), 20)[0]!.sub).toBe("MFD 64 %, à confirmer");
     expect(glanceTiles(fuel({ box_lap: 21, laps_to_box: 1, fill: 63.4, fill_provisional: false }), 20)[0]!.sub).toBe("MFD 64 %");
     expect(glanceTiles(fuel({ box_lap: 21, laps_to_box: 1 }), 20)[0]!.sub).toBe("prépare le MFD");
+    // Entrée des stands qui change le chiffre dit avant (0.61.1).
+    expect(glanceTiles(fuel({ box_lap: 21, laps_to_box: 1, fill: 58.6, fill_provisional: false, fill_corrected_from: 63 }), 20)[0]!.sub).toBe("MFD 59 %, corrigé");
   });
   it("lift and coast en jaune (perte), sans ingénieur : de quoi finir ou arrêt nécessaire", () => {
     expect(glanceTiles(fuel({ verdict: "lift" }), 5)[0]!.tone).toBe("loss");

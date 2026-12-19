@@ -73,6 +73,18 @@ pub struct StopReview {
     pub change_consumption: Option<f32>,
     /// L'écran a changé de niveau dans la voie avant le ravitaillement (ligne comptée deux fois).
     pub lane_changed: bool,
+    /// Les trois moments de la radio (0.61.1), messages générés par le rejeu, pas le journal : niveau dit au
+    /// « Box, box, ce tour », dernier « Toujours en piste » ensuite, consigne d'entrée et si elle dit « correction ».
+    pub said_box: Option<f32>,
+    pub said_update: Option<f32>,
+    pub said_entry: Option<f32>,
+    pub said_correction: bool,
+}
+
+/// Niveau d'énergie (ou litres) d'une phrase de l'ingénieur : « … règle l'énergie à 64 % … », « … mets 40 litres … ».
+fn said_level(m: &str) -> Option<f32> {
+    let rest = m.split_once("énergie à ").map(|x| x.1).or_else(|| m.split_once("ets ").map(|x| x.1))?;
+    rest.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Default)]
@@ -312,6 +324,14 @@ pub fn replay_with_box(r: &Recording, plan: EngineerPlan, pit_loss_s: Option<f32
         rep.after_last_stop = rep.said.iter().filter(|(l, m)| *l >= lap && (m.contains("Box") || m.contains("Changement de plan"))).cloned().collect();
     }
     for (n, s) in stops.iter().enumerate() {
+        // Messages de cet arrêt : depuis la sortie de l'arrêt précédent jusqu'à la sortie de celui-ci.
+        let from = n.checked_sub(1).map(|p| t[stops[p].exit].lap).unwrap_or(i32::MIN);
+        let (entry_lap, exit_lap) = (t[s.entry].lap, t[s.exit].lap);
+        let mine: Vec<&(i32, String)> = rep.said.iter().filter(|(l, _)| *l > from && *l <= exit_lap).collect();
+        let entry_msg = mine.iter().find(|(l, m)| *l >= entry_lap && m.starts_with("Dans la voie"));
+        let box_at = mine.iter().rposition(|(l, m)| *l <= entry_lap && m.contains("Box, box"));
+        let said_box = box_at.and_then(|i| said_level(&mine[i].1));
+        let said_update = box_at.and_then(|i| mine[i + 1..].iter().filter(|(_, m)| m.contains("Toujours en piste")).filter_map(|(_, m)| said_level(m)).next_back());
         // Relais jugé jusqu'au ravitaillement suivant, sinon jusqu'à l'arrivée (0.60.2). L'ingénieur vise
         // l'arrivée : seul un arrêt sans autre plein ensuite est jugeable ; les autres sont mesurés sur leur
         // relais mais marqués non évaluables.
@@ -369,6 +389,10 @@ pub fn replay_with_box(r: &Recording, plan: EngineerPlan, pit_loss_s: Option<f32
             change_distance,
             change_consumption,
             lane_changed,
+            said_box,
+            said_update,
+            said_entry: entry_msg.and_then(|(_, m)| said_level(m)),
+            said_correction: entry_msg.is_some_and(|(_, m)| m.contains("correction")),
         });
     }
     rep

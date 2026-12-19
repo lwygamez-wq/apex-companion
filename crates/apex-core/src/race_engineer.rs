@@ -141,9 +141,12 @@ pub struct EngineerCall {
     /// retenue (0.61). Dernier arrêt : mêmes règles qu'à l'entrée des stands.
     pub fill_laps: Option<f32>,
     pub fill_per: Option<f32>,
-    /// Niveau provisoire : position du box par rapport à la ligne pas encore apprise (deux courses
-    /// antérieures concordantes) ; le chiffre définitif est donné à l'entrée des stands.
+    /// Niveau provisoire : vrai à chaque passage de ligne, box appris ou non (0.61.1 : les tours restants
+    /// peuvent encore changer d'un tour) ; le chiffre définitif est donné à l'entrée des stands.
     pub fill_provisional: bool,
+    /// À l'entrée des stands : niveau dit avant (arrondi) quand le chiffre ou le ratio a changé (« Correction »).
+    #[serde(default)]
+    pub fill_corrected_from: Option<f32>,
 }
 
 #[derive(Debug, Default)]
@@ -167,6 +170,8 @@ pub struct Engineer {
     pit_entry_done: bool,
     /// Niveau dit au dernier « box » (arrondi) : redit s'il change quand le pilote reste en piste.
     said_fill: Option<f32>,
+    /// Ratio dit avec ce niveau (deux décimales), s'il a été dit.
+    said_ratio: Option<f32>,
     /// Position du box apprise sur tes courses précédentes ici (`analysis::pit_box`), et pourquoi elle
     /// ne l'est pas.
     box_pos: Option<crate::analysis::pit_box::BoxPos>,
@@ -288,6 +293,7 @@ impl Engineer {
                 self.committed_box = None;
                 self.fuel_warned = false;
                 self.said_fill = None;
+                self.said_ratio = None;
             }
         }
         self.prev = level;
@@ -320,12 +326,20 @@ impl Engineer {
             _ => None,
         };
         let need = (x / r as f32 - 0.05).ceil().max(0.0) as u32;
-        // Même chiffre que celui annoncé au « box » : on le dit, le pilote n'a rien à changer.
-        let same = if self.said_fill == Some(up(fill)) { ", comme annoncé" } else { "" };
+        // Réglage déjà dit avant l'entrée (0.61.1) : même niveau et même ratio, on le confirme ; sinon le
+        // pilote a peut-être déjà réglé l'ancien chiffre, on dit « correction ». Rien dit avant : la cible seule.
+        let r2 = |v: f32| (v * 100.0).round() / 100.0;
+        let ratio_changed = matches!((self.said_ratio, ratio), (Some(a), Some(b)) if a != r2(b));
+        let corrected_from = self.said_fill.filter(|f| *f != up(fill) || ratio_changed);
+        let (head, same) = match (self.said_fill, corrected_from) {
+            (Some(_), None) => ("Dans la voie : ", ", comme annoncé"),
+            (Some(_), Some(_)) => ("Dans la voie, correction : ", ""),
+            (None, _) => ("Dans la voie : ", ""),
+        };
         let set = match (u, fill_fuel_l, ratio) {
-            (Unit::Energy, Some(l), Some(rt)) => format!("Dans la voie : règle l'énergie à {:.0} %{same}, ratio {}, soit {:.0} litres.", up(fill), format!("{rt:.2}").replace('.', ","), l.round()),
-            (Unit::Energy, _, _) => format!("Dans la voie : règle l'énergie à {:.0} %{same}.", up(fill)),
-            (Unit::Litres, _, _) => format!("Dans la voie : mets {:.0} litres{same}.", up(fill)),
+            (Unit::Energy, Some(l), Some(rt)) => format!("{head}règle l'énergie à {:.0} %{same}, ratio {}, soit {:.0} litres.", up(fill), format!("{rt:.2}").replace('.', ","), l.round()),
+            (Unit::Energy, _, _) => format!("{head}règle l'énergie à {:.0} %{same}.", up(fill)),
+            (Unit::Litres, _, _) => format!("{head}mets {:.0} litres{same}.", up(fill)),
         };
         let mfd = mfd_energy.map(|m| mfd_say(fill, m)).unwrap_or_default();
         let game = match game_laps_for_fill {
@@ -340,12 +354,14 @@ impl Engineer {
             c.fill_laps = Some(x / r as f32);
             c.fill_per = Some(per);
             c.fill_provisional = false;
+            c.fill_corrected_from = corrected_from;
             c.mfd_energy = mfd_energy;
             c.game_laps_for_fill = game_laps_for_fill;
             c.laps_to_box = Some(1);
         }
         self.box_calls = 2;
         self.said_fill = Some(up(fill));
+        self.said_ratio = ratio.map(r2);
         Some(format!("{set}{mfd}{game}{unknown}"))
     }
 
@@ -447,7 +463,9 @@ impl Engineer {
             Some(b) => (Some(pit_fill(n.saturating_sub(b), r, s.per_lap, reserve, s.cap)), Some(n.saturating_sub(b) as f32 / r as f32), Some(s.per_lap)),
             None => (None, None, None),
         };
-        let fill_provisional = fill.is_some() && (r != 1 || self.box_pos.is_none());
+        // Avant l'entrée des stands, le chiffre reste « à confirmer », box appris ou non : les tours restants
+        // peuvent encore bouger d'un tour (Monza 18 nov. 21:39 : 63 % à la ligne, 59 % à l'entrée).
+        let fill_provisional = fill.is_some();
         let fill_fuel_l = fill.zip(s.fuel_ratio).filter(|_| u == Unit::Energy).map(|(f, r)| f * r);
         let fuel_limits = u == Unit::Energy && matches!((s.fuel_laps, s.energy_laps), (Some(f), Some(e)) if f + 0.3 < e);
         let finish_spare = (r == 0).then(|| (s.level - reserve) / s.per_lap - n as f32);
@@ -480,6 +498,7 @@ impl Engineer {
             fill_laps,
             fill_per,
             fill_provisional,
+            fill_corrected_from: None,
         };
         // Ligne franchie dans la voie avant le ravitaillement (box après la ligne, Monza) : l'arrêt a lieu
         // maintenant, pas à la fin du tour qui commence. La consigne de l'entrée des stands reste celle de
@@ -495,6 +514,7 @@ impl Engineer {
                 call.fill_laps = p.fill_laps;
                 call.fill_per = p.fill_per;
                 call.fill_provisional = p.fill_provisional;
+                call.fill_corrected_from = p.fill_corrected_from;
             }
         }
         let (fill, fill_fuel_l, laps_after_stop, game_laps_for_fill) = (call.fill, call.fill_fuel_l, call.laps_after_stop, call.game_laps_for_fill);
@@ -560,11 +580,16 @@ impl Engineer {
                     (Some(g), Some(need)) if g + 0.5 < need as f32 => format!(" Attention, le jeu ne compte que {} avec ce niveau, il en faut {need}.", plural((g + 1e-3).floor() as u32, "tour")),
                     _ => String::new(),
                 };
-                // Position du box pas apprise : le chiffre peut bouger d'un point à l'entrée des stands.
+                // Le chiffre peut encore bouger d'ici l'entrée des stands (tours restants, rythme).
                 let fin = if call.fill_provisional && fill.is_some() { " Chiffre définitif à l'entrée des stands." } else { "" };
                 parts.push(format!("Box, box, ce tour.{set}{mfd}{game}{fin}"));
                 self.box_calls = 2;
                 self.said_fill = fill.map(up);
+                // Ratio dit seulement quand il fait partie de la phrase.
+                self.said_ratio = match (u, fill, fill_fuel_l, call.fuel_ratio) {
+                    (Unit::Energy, Some(_), Some(_), Some(rt)) => Some((rt * 100.0).round() / 100.0),
+                    _ => None,
+                };
             }
             // « Box » déjà dit, et le pilote reste en piste : le niveau change à chaque tour, on le redit.
             // (Monza, 18 nov. : 72 % dits au tour 19, arrêt au tour 22 où il fallait 63 %.)
@@ -652,7 +677,8 @@ mod tests {
         // Entrée des stands à 3 % de la ligne : 13,03 tours de course restent depuis l'arrêt.
         let pit = RaceState { in_pits: true, laps_exact: Some(13.03), laps_left: 14, lap: 23, ..st };
         let said = e.on_pit_entry(&pit).unwrap();
-        assert_eq!(said, "Dans la voie : règle l'énergie à 58 %, ratio 0,86, soit 50 litres. Ton MFD est à 63 %, 5 de trop : baisse à 58.");
+        // 0.61.1 : la ligne avait dit un autre chiffre, c'est une correction.
+        assert_eq!(said, "Dans la voie, correction : règle l'énergie à 58 %, ratio 0,86, soit 50 litres. Ton MFD est à 63 %, 5 de trop : baisse à 58.");
         assert_eq!(e.last().unwrap().laps_after_stop, Some(13));
         // Une seule fois par arrêt, et pas de second « box » au passage de la ligne dans la voie.
         assert_eq!(e.on_pit_entry(&pit), None);
@@ -701,11 +727,76 @@ mod tests {
             let (before, at, said) = last_stop(&mut e, entry, 4.3);
             assert!((before - at).abs() < 1e-3, "{k:?} : {before} avant, {at} à l'entrée");
             assert_eq!(up(before), up(at));
+            // 0.61.1 : même box appris, le chiffre reste « à confirmer » jusqu'à l'entrée.
             let boxed = said.iter().find(|m| m.contains("Box, box")).unwrap();
-            assert!(!boxed.contains("définitif"), "{boxed}");
-            assert!(said.last().unwrap().contains(", comme annoncé"), "{said:?}");
-            assert!(!e.last().unwrap().fill_provisional);
+            assert!(boxed.ends_with("Chiffre définitif à l'entrée des stands."), "{boxed}");
+            assert!(said.last().unwrap().starts_with("Dans la voie : règle") && said.last().unwrap().contains(", comme annoncé"), "{said:?}");
+            let c = e.last().unwrap();
+            assert!(!c.fill_provisional && c.fill_corrected_from.is_none());
         }
+    }
+
+    /// 0.61.1 : box appris, mais un tour de moins à couvrir entre la ligne et l'entrée (chrono → tours près
+    /// de la limite, Monza 18 nov. 21:39 : 63 % à la ligne, 59 % à l'entrée). Avant l'entrée, le chiffre
+    /// reste « à confirmer » ; à l'entrée, la radio dit « correction » et l'écran garde l'ancien chiffre.
+    #[test]
+    fn a_changed_setting_at_pit_entry_is_said_as_a_correction() {
+        let mut e = Engineer::new(EngineerPlan { mode: EngineerMode::Attack, margin_laps: 0.5 });
+        e.set_box(&learned(0.008, true));
+        let st = RaceState { laps_exact: Some(15.0), ..state(9.0, 4.36, 15, 21) };
+        let boxed = e.on_lap(&st).unwrap();
+        assert!(boxed.contains("Box, box") && boxed.contains("64 %") && boxed.ends_with("Chiffre définitif à l'entrée des stands."), "{boxed}");
+        assert!(e.last().unwrap().fill_provisional, "box appris : toujours à confirmer avant l'entrée");
+        // Un tour de moins à l'entrée : 13 tours après l'arrêt au lieu de 14.
+        let pit = RaceState { in_pits: true, laps_exact: Some(13.03), lap_pct: 0.97, ..st };
+        let m = e.on_pit_entry(&pit).unwrap();
+        assert!(m.starts_with("Dans la voie, correction : règle l'énergie à 59 %, ratio 0,86"), "{m}");
+        let c = e.last().unwrap();
+        assert_eq!((c.fill_provisional, c.fill_corrected_from), (false, Some(64.0)));
+        assert_eq!(up(c.fill.unwrap()), 59.0);
+        // Ligne franchie ensuite dans la voie : rien de plus n'est dit, la correction reste affichée.
+        let lane = RaceState { in_pits: true, laps_exact: Some(13.0), ..state(8.0, 4.36, 14, 22) };
+        assert!(e.on_lap(&lane).is_none_or(|m| !m.contains("règle") && !m.contains("correction")));
+        assert_eq!(e.last().unwrap().fill_corrected_from, Some(64.0));
+    }
+
+    /// 0.61.1 : même niveau mais ratio changé entre le « box » et l'entrée : c'est une correction (le
+    /// réglage complet du MFD change). Ratio non dit au « box » : seul le niveau compte.
+    #[test]
+    fn a_ratio_change_alone_is_a_correction() {
+        for (said_ratio, entry_ratio, corrected) in [(Some(0.65), Some(0.66), true), (Some(0.65), Some(0.65), false), (None, Some(0.66), false)] {
+            let mut e = Engineer::new(EngineerPlan { mode: EngineerMode::Attack, margin_laps: 0.5 });
+            let st = RaceState { laps_exact: Some(15.0), fuel_ratio: said_ratio, ..state(9.0, 4.36, 15, 21) };
+            let boxed = e.on_lap(&st).unwrap();
+            assert_eq!(boxed.contains("ratio"), said_ratio.is_some(), "{boxed}");
+            let pit = RaceState { in_pits: true, laps_exact: Some(14.0), lap_pct: 0.0, fuel_ratio: entry_ratio, ..st };
+            let m = e.on_pit_entry(&pit).unwrap();
+            assert_eq!(m.contains("correction"), corrected, "{said_ratio:?} → {entry_ratio:?} : {m}");
+            assert_eq!(m.contains("comme annoncé"), !corrected, "{m}");
+            assert_eq!(e.last().unwrap().fill_corrected_from.is_some(), corrected);
+        }
+    }
+
+    /// 0.61.1 : pas de calcul possible à l'entrée (distance restante inconnue) : aucune annonce, le dernier
+    /// chiffre reste « à confirmer ». Entrée sans « box » dit avant : la cible seule, ni confirmation ni correction.
+    #[test]
+    fn no_entry_calculation_keeps_the_setting_to_confirm_and_nothing_said_gives_the_target_alone() {
+        let mut e = Engineer::new(EngineerPlan { mode: EngineerMode::Attack, margin_laps: 0.5 });
+        let st = RaceState { laps_exact: Some(15.0), ..state(9.0, 4.36, 15, 21) };
+        e.on_lap(&st);
+        let pit = RaceState { in_pits: true, laps_exact: None, lap_pct: 0.97, ..st };
+        assert_eq!(e.on_pit_entry(&pit), None);
+        assert!(e.last().unwrap().fill_provisional);
+        // Rien dit avant l'entrée.
+        // Rien dit avant l'entrée : arrêt avancé de deux tours sur le plan (pas encore de « box, box »).
+        let mut e = Engineer::new(EngineerPlan { mode: EngineerMode::Attack, margin_laps: 0.5 });
+        let early = RaceState { laps_exact: Some(17.0), ..state(18.0, 4.36, 17, 19) };
+        let m = e.on_lap(&early);
+        assert!(e.last().unwrap().laps_to_box.unwrap() >= 2 && m.as_deref().is_none_or(|m| !m.contains("Box, box")), "{m:?} {:?}", e.last());
+        let pit = RaceState { in_pits: true, laps_exact: Some(16.03), lap_pct: 0.97, ..early };
+        let m = e.on_pit_entry(&pit).unwrap();
+        assert!(m.starts_with("Dans la voie : règle") && !m.contains("comme annoncé") && !m.contains("correction"), "{m}");
+        assert_eq!(e.last().unwrap().fill_corrected_from, None);
     }
 
     /// Position inconnue (première course ici) : le calcul reste celui d'avant, marqué provisoire, et la
@@ -914,8 +1005,8 @@ mod tests {
             let pit = RaceState { in_pits: true, laps_exact: Some(13.01), laps_left: 14, lap: 23, ..st };
             e.on_pit_entry(&pit).unwrap()
         };
-        assert!(run(None).starts_with("Dans la voie : règle l'énergie à 58 %"), "{}", run(None));
-        assert!(run(Some(4.30)).starts_with("Dans la voie : règle l'énergie à 59 %"), "{}", run(Some(4.30)));
+        assert!(run(None).starts_with("Dans la voie, correction : règle l'énergie à 58 %"), "{}", run(None));
+        assert!(run(Some(4.30)).starts_with("Dans la voie, correction : règle l'énergie à 59 %"), "{}", run(Some(4.30)));
         // Médiane plus basse que la moyenne récente (lift demandé, ou fin de relais plus lente) : la récente reste.
         assert_eq!(run(Some(4.10)), run(None));
     }

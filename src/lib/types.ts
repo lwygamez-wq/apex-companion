@@ -167,8 +167,10 @@ export interface EngineerCall {
   /** Base du niveau à régler : tours après l'arrêt et consommation retenue (0.61). */
   fill_laps?: number | null;
   fill_per?: number | null;
-  /** Position du box pas encore apprise : chiffre définitif à l'entrée des stands. */
+  /** Avant l'entrée des stands (0.61.1, box appris ou non) : chiffre définitif à l'entrée. */
   fill_provisional?: boolean;
+  /** À l'entrée des stands : niveau dit avant quand le chiffre ou le ratio a changé (« correction », 0.61.1). */
+  fill_corrected_from?: number | null;
 }
 
 export interface RaceStrategyView {

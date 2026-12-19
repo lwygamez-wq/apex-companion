@@ -1345,6 +1345,10 @@
         "needed": 63.392,
         "per_est": 4.357,
         "per_true": 4.367,
+        "said_box": 72.0,
+        "said_correction": false,
+        "said_entry": 64.0,
+        "said_update": 64.0,
         "set": 64.0,
         "spare_actual": 0.639,
         "spare_if_announced": 0.639

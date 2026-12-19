@@ -1086,7 +1086,7 @@
       ],
       [
         22,
-        "Dans la voie : règle l'énergie à 59 %, ratio 0,66, soit 38 litres."
+        "Dans la voie, correction : règle l'énergie à 59 %, ratio 0,66, soit 38 litres."
       ],
       [
         23,
@@ -1111,6 +1111,10 @@
         "needed": 59.482,
         "per_est": 4.313,
         "per_true": 4.401,
+        "said_box": 72.0,
+        "said_correction": true,
+        "said_entry": 59.0,
+        "said_update": 63.0,
         "set": 63.0,
         "spare_actual": 1.299,
         "spare_if_announced": 0.391

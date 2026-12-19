@@ -183,6 +183,14 @@ fn snapshot(svc: &AppService, id: i64, file: &Path, rule: &mut Vec<String>) -> V
             let rep = apex_core::engineer_replay::replay_with_box(&r, hint.plan, hint.pit_loss_s, &hint.pit_box);
             // Ligne comptée une fois (0.61) : dans la voie, avant le ravitaillement, l'écran garde la consigne
             // de l'entrée des stands.
+            // 0.61.1 : un niveau dit avant l'entrée puis changé à l'entrée doit être dit comme une correction.
+            for s in &rep.stops {
+                if let (Some(p), Some(e)) = (s.said_update.or(s.said_box), s.said_entry) {
+                    if p != e && !s.said_correction {
+                        rule.push(format!("{} arrêt T{} : {p} % dits avant l'entrée, {e} % à l'entrée sans « correction »", file.display(), s.lap));
+                    }
+                }
+            }
             for s in rep.stops.iter().filter(|s| s.lane_changed) {
                 rule.push(format!("{} arrêt T{} : niveau affiché changé dans la voie avant le ravitaillement", file.display(), s.lap));
             }
@@ -199,7 +207,7 @@ fn snapshot(svc: &AppService, id: i64, file: &Path, rule: &mut Vec<String>) -> V
             }
             json!({
                 "pit_loss": hint.pit_loss_s,
-                "stops": rep.stops.iter().map(|s| json!({ "lap": s.lap, "set": s.set, "announced": s.announced, "needed": s.needed, "laps_est": s.laps_est, "laps_true": s.laps_true, "per_est": s.per_lap_est, "per_true": s.per_lap_true, "spare_if_announced": s.spare_laps_if_announced, "spare_actual": s.spare_laps_actual, "evaluable": s.evaluable, "box_seen": s.box_seen, "before_entry": s.before_entry, "before_provisional": s.before_provisional, "change_distance": s.change_distance, "change_consumption": s.change_consumption })).collect::<Vec<_>>(),
+                "stops": rep.stops.iter().map(|s| json!({ "lap": s.lap, "set": s.set, "announced": s.announced, "needed": s.needed, "laps_est": s.laps_est, "laps_true": s.laps_true, "per_est": s.per_lap_est, "per_true": s.per_lap_true, "spare_if_announced": s.spare_laps_if_announced, "spare_actual": s.spare_laps_actual, "evaluable": s.evaluable, "box_seen": s.box_seen, "before_entry": s.before_entry, "before_provisional": s.before_provisional, "change_distance": s.change_distance, "change_consumption": s.change_consumption, "said_box": s.said_box, "said_update": s.said_update, "said_entry": s.said_entry, "said_correction": s.said_correction })).collect::<Vec<_>>(),
                 "pit_box": hint.pit_box,
                 "line_exact_errors": rep.line_calls.iter().filter_map(|c| c.exact_est.map(|e| e - c.exact_true)).collect::<Vec<_>>(),
                 "said": rep.said,
