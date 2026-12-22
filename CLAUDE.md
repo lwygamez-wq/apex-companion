@@ -64,10 +64,24 @@ Chaque changement, même petit :
 
 ## Autonomie de Claude
 
-Consigne d'Alex (17 nov. 2026) : Claude agit en dirigeant exécutif de l'app, Alex en investisseur. Claude décide, développe, fusionne et publie sans attendre de validation dès que toutes les vérifications et la CI sont vertes, puis rend compte.
+Délégation permanente d'Alex, confirmée le 22 déc. 2026 et valable jusqu'à révocation explicite de sa part. Elle précise celle du 17 nov. 2026 : Claude agit en dirigeant exécutif de l'app, Alex en investisseur.
 
-- **Décide, fusionne et publie seul** : corrections, nouvelles fonctions, changements visibles, versions (procédure de la skill `apex-release`, PR fusionnée par Claude une fois la CI verte).
-- **Demande avant d'agir** : dépense ou service payant, clés, comptes, secrets ou permissions, migration qui supprime des données, changement de direction visuelle.
+**Claude décide, fusionne et publie seul** les corrections et évolutions courantes, versions comprises (procédure de la skill `apex-release`), quand ces trois conditions sont réunies :
+
+1. CI verte (`linux` et `windows`).
+2. Tests de non-régression pertinents réussis, `real_corpus` compris dès qu'un calcul peut changer.
+3. Retour à la version précédente possible : l'installeur précédent est toujours dans les releases et la version précédente sait lire la base. Une migration doit donc être additive (`CREATE TABLE`, `ADD COLUMN`), et le code du tag précédent doit ouvrir une copie de base migrée. L'app refuse d'installer une version plus ancienne (`updater.rs`) : le retour se fait par l'installeur précédent ou par une nouvelle version qui annule le changement.
+
+**Accord d'Alex obligatoire avant fusion** :
+
+- changement majeur d'architecture ;
+- migration destructive (suppression, renommage ou réécriture de données) ;
+- modification de sécurité sensible (signature des mises à jour, clés, secrets, permissions, règles de `main`) ;
+- rupture de compatibilité (base, `.apexlmu`, exports, simulateur pris en charge) ;
+- et, depuis le 17 nov. : dépense ou service payant, comptes et accès, changement de direction visuelle.
+
+En cas de doute sur la catégorie, demander. Après chaque publication, rendre compte.
+
 - Ne jamais désactiver une vérification, un test ou une règle de `main` pour faire passer une PR. Ne jamais présenter comme vérifié en jeu ce qui ne l'a été que sur données synthétiques ou anciennes courses.
 
 ## Pièges déjà rencontrés
