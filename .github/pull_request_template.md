@@ -4,8 +4,8 @@
 
 ## Type
 
-- [ ] Correction ou amélioration interne (fusion par Claude si la CI est verte)
-- [ ] Nouvelle fonctionnalité, changement visible, migration de données ou publication (fusion par Alex)
+- [ ] Correction ou évolution courante, publication comprise (fusion par Claude : conditions de `CLAUDE.md`, « Autonomie de Claude »)
+- [ ] Architecture majeure, migration destructive, sécurité sensible, rupture de compatibilité, dépense, accès ou direction visuelle (accord d'Alex avant fusion)
 
 ## Résultats des tests
 
@@ -14,6 +14,10 @@
 ## Séances réelles
 
 <!-- Résultat du test real_corpus : « identique » ou écarts expliqués un par un (instantanés mis à jour exprès). -->
+
+## Retour arrière
+
+<!-- Version précédente disponible dans les releases ; migration : aucune, ou additive et relue par le code du tag précédent. -->
 
 ## Captures
 
