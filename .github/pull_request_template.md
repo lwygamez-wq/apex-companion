@@ -11,6 +11,10 @@
 
 <!-- Chiffres réels : tests Rust / Vitest, clippy, CI linux + windows. -->
 
+## Revue
+
+<!-- Obligatoire si un calcul, le stockage ou une migration change : défauts trouvés / corrigés / écartés avec raison. Sinon « sans objet ». -->
+
 ## Séances réelles
 
 <!-- Résultat du test real_corpus : « identique » ou écarts expliqués un par un (instantanés mis à jour exprès). -->
